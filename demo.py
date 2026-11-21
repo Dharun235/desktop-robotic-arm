@@ -1,0 +1,110 @@
+"""Run a tabletop pick-and-place episode in MuJoCo."""
+
+import argparse
+from contextlib import nullcontext
+from math import acos, atan2, hypot, radians, sin, tan
+from pathlib import Path
+from time import perf_counter, sleep
+
+import mujoco
+import numpy as np
+
+SCENE = Path(__file__).with_name("scene.xml")
+CELLS = tuple(f"{row}{column}" for row in "abc" for column in "123")
+
+
+def arm_target(x, y, z, closed=False):
+    """Solve elbow-up IK and keep the wrist horizontal."""
+    upper, lower = .19, .17
+    radius, height = hypot(x, y), z - .105
+    elbow_cos = (radius**2 + height**2 - upper**2 - lower**2) / (2 * upper * lower)
+    if not -1 <= elbow_cos <= 1:
+        raise ValueError(f"Unreachable wrist target {(x, y, z)}")
+    elbow = -acos(elbow_cos)
+    shoulder = atan2(height, radius) - atan2(lower * sin(elbow), upper + lower * cos(elbow))
+    grip = .035 if closed else 0.
+    return np.array([atan2(y, x), shoulder, elbow, -shoulder - elbow, grip, grip])
+
+
+def locate_block(model, data):
+    """Project the orange mask centroid onto the known top plane."""
+    camera = model.camera("overhead")
+    width, height = 400, 400
+    with mujoco.Renderer(model, width=width, height=height) as renderer:
+        renderer.update_scene(data, camera="overhead")
+        rgb = renderer.render()
+    red, green, blue = np.moveaxis(rgb, -1, 0).astype(np.int16)
+    rows, columns = np.where((red > 90) & (red > 1.7 * green) & (red > 1.7 * blue))
+    if len(rows) < 10:
+        raise RuntimeError("Orange block is missing from the overhead image")
+    meters_per_pixel = 2 * (camera.pos[2] - .036) * tan(radians(camera.fovy[0]) / 2) / height
+    return (
+        camera.pos[0] + (columns.mean() + .5 - width / 2) * meters_per_pixel,
+        camera.pos[1] - (rows.mean() + .5 - height / 2) * meters_per_pixel,
+    )
+
+
+def run_episode(cell, use_camera, show_viewer):
+    model = mujoco.MjModel.from_xml_path(str(SCENE))
+    data = mujoco.MjData(model)
+    dt = model.opt.timestep
+    home = arm_target(.20, .0, .19)
+    data.qpos[:6] = data.ctrl[:] = home
+    mujoco.mj_forward(model, data)
+    if show_viewer:
+        from mujoco import viewer
+
+        session = viewer.launch_passive(model, data)
+    else:
+        session = nullcontext()
+
+    with session as window:
+        def move(target, seconds):
+            initial = data.ctrl.copy()
+            steps = round(seconds / dt)
+            start = perf_counter()
+            for step in range(1, steps + 1):
+                if window and not window.is_running():
+                    raise InterruptedError("Viewer closed before the episode finished")
+                progress = step / steps
+                blend = progress**2 * (3 - 2 * progress)
+                data.ctrl[:] = initial + blend * (target - initial)
+                mujoco.mj_step(model, data)
+                if window and (step % 10 == 0 or step == steps):
+                    window.sync()
+                    sleep(max(0., start + step * dt - perf_counter()))
+
+        move(home, .4)
+        source = locate_block(model, data) if use_camera else data.body("block").xpos[:2].copy()
+        destination = data.site(cell).xpos[:2].copy()
+        above, down = .17, .073
+        move(arm_target(*source, above), 1.0)
+        move(arm_target(*source, down), 1.0)
+        move(arm_target(*source, down, closed=True), .45)
+        move(arm_target(*source, above, closed=True), .85)
+        lifted = data.body("block").xpos[2] > .075
+        move(arm_target(*destination, above, closed=True), 1.5)
+        move(arm_target(*destination, down, closed=True), .9)
+        move(arm_target(*destination, down), .45)
+        move(arm_target(*destination, above), .8)
+        move(home, 1.0)
+
+    x, y, z = data.body("block").xpos
+    error = hypot(x - destination[0], y - destination[1])
+    success = lifted and error < .018 and .014 < z < .024
+    print(f"{'PASS' if success else 'FAIL'} {cell.upper()}: "
+          f"lifted={lifted}, position error={error * 1000:.1f} mm, height={z * 1000:.1f} mm")
+    return success
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cell", choices=CELLS, default="b2")
+    parser.add_argument("--camera", action="store_true", help="Locate the block from simulated RGB")
+    parser.add_argument("--viewer", action="store_true", help="Play the episode in real time")
+    args = parser.parse_args()
+    return 0 if run_episode(args.cell, args.camera, args.viewer) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
