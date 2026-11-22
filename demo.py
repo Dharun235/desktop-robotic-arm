@@ -61,7 +61,17 @@ def pad_contact(model, data):
     return readings
 
 
-def run_episode(cell, use_camera, show_viewer):
+def save_overhead_frame(model, data, path):
+    """Render final overhead RGB frame to a portable PPM image."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width = height = 480
+    with mujoco.Renderer(model, width=width, height=height) as renderer:
+        renderer.update_scene(data, camera="overhead")
+        rgb = renderer.render()
+    path.write_bytes(f"P6\n{width} {height}\n255\n".encode() + rgb.tobytes())
+
+
+def run_episode(cell, use_camera, show_viewer, frame_path=None):
     model = mujoco.MjModel.from_xml_path(str(SCENE))
     data = mujoco.MjData(model)
     dt = model.opt.timestep
@@ -111,6 +121,8 @@ def run_episode(cell, use_camera, show_viewer):
     x, y, z = data.body("block").xpos
     error = hypot(x - destination[0], y - destination[1])
     success = grasped and lifted and error < .018 and .014 < z < .024
+    if frame_path is not None:
+        save_overhead_frame(model, data, frame_path)
     print(f"{'PASS' if success else 'FAIL'} {cell.upper()}: "
           f"grasped={grasped}, contacts={contacts.tolist()}, lifted={lifted}, "
           f"position error={error * 1000:.1f} mm, height={z * 1000:.1f} mm")
@@ -122,8 +134,9 @@ def main():
     parser.add_argument("--cell", choices=CELLS, default="b2")
     parser.add_argument("--camera", action="store_true", help="Locate the block from simulated RGB")
     parser.add_argument("--viewer", action="store_true", help="Play the episode in real time")
+    parser.add_argument("--save-frame", type=Path, help="Save final overhead frame as PPM")
     args = parser.parse_args()
-    return 0 if run_episode(args.cell, args.camera, args.viewer) else 1
+    return 0 if run_episode(args.cell, args.camera, args.viewer, args.save_frame) else 1
 
 
 if __name__ == "__main__":

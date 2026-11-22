@@ -18,7 +18,11 @@ This prevents a false pass where the arm moves over the target while the block r
 ```sh
 make test
 ./.venv/bin/python demo.py --cell b2
+mkdir -p captures
+./.venv/bin/mjpython demo.py --camera --cell b2 --save-frame captures/b2-final.ppm
 ```
+
+Open `captures/b2-final.ppm` with Preview. Use `--viewer` for live MuJoCo only from a normal macOS desktop terminal; headless/remote shells can run physics but cannot create a CoreGraphics window.
 
 Test multiple cells:
 

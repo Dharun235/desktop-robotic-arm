@@ -25,6 +25,8 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 python demo.py --cell b2
 mjpython demo.py --viewer --camera --cell c3
+mkdir -p captures
+mjpython demo.py --camera --cell b2 --save-frame captures/b2-final.ppm
 ```
 
 On Linux, use `python` for the viewer command. The default headless run takes
@@ -35,6 +37,7 @@ block height. Each invocation resets the scene and plays one move.
 An episode passes if the block clears 75 mm during the lift, comes to rest
 at desk height, and finishes within 18 mm of the target cell center. The
 command prints the placement error and returns a nonzero exit code on failure.
+Use `--save-frame` when live viewer is unavailable; it writes a final overhead PPM frame.
 
 ```sh
 for cell in a1 a2 a3 b1 b2 b3 c1 c2 c3; do
