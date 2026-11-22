@@ -1,6 +1,6 @@
 # Desktop Arm
 
-Project rules live in [AGENTS.md](AGENTS.md). Start with [docs/PLAN.md](docs/PLAN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/HARDWARE.md](docs/HARDWARE.md).
+Project rules live in [AGENTS.md](AGENTS.md). Start with [docs/PLAN.md](docs/PLAN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HARDWARE.md](docs/HARDWARE.md), and [docs/SIMULATION.md](docs/SIMULATION.md).
 
 ## Development checks
 

@@ -44,6 +44,23 @@ def locate_block(model, data):
     )
 
 
+def pad_contact(model, data):
+    """Return contact-force magnitudes between block and each jaw pad."""
+    block_id = model.geom("block_geom").id
+    pad_ids = [model.geom("left_pad").id, model.geom("right_pad").id]
+    readings = np.zeros(2)
+    force = np.zeros(6)
+    for contact_index in range(data.ncon):
+        contact = data.contact[contact_index]
+        if block_id not in (contact.geom1, contact.geom2):
+            continue
+        pad_id = contact.geom2 if contact.geom1 == block_id else contact.geom1
+        if pad_id in pad_ids:
+            mujoco.mj_contactForce(model, data, contact_index, force)
+            readings[pad_ids.index(pad_id)] = np.linalg.norm(force[:3])
+    return readings
+
+
 def run_episode(cell, use_camera, show_viewer):
     model = mujoco.MjModel.from_xml_path(str(SCENE))
     data = mujoco.MjData(model)
@@ -81,6 +98,8 @@ def run_episode(cell, use_camera, show_viewer):
         move(arm_target(*source, above), 1.0)
         move(arm_target(*source, down), 1.0)
         move(arm_target(*source, down, closed=True), .45)
+        contacts = pad_contact(model, data)
+        grasped = bool(np.all(contacts > 0))
         move(arm_target(*source, above, closed=True), .85)
         lifted = data.body("block").xpos[2] > .075
         move(arm_target(*destination, above, closed=True), 1.5)
@@ -91,9 +110,10 @@ def run_episode(cell, use_camera, show_viewer):
 
     x, y, z = data.body("block").xpos
     error = hypot(x - destination[0], y - destination[1])
-    success = lifted and error < .018 and .014 < z < .024
+    success = grasped and lifted and error < .018 and .014 < z < .024
     print(f"{'PASS' if success else 'FAIL'} {cell.upper()}: "
-          f"lifted={lifted}, position error={error * 1000:.1f} mm, height={z * 1000:.1f} mm")
+          f"grasped={grasped}, contacts={contacts.tolist()}, lifted={lifted}, "
+          f"position error={error * 1000:.1f} mm, height={z * 1000:.1f} mm")
     return success
 
 
