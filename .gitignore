@@ -1,4 +1,11 @@
 .venv/
-.uv-cache/
 __pycache__/
-*.pyc
+*.py[cod]
+.DS_Store
+.uv-cache/
+resources/
+captures/
+logs/
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/

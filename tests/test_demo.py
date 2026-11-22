@@ -1,0 +1,21 @@
+import unittest
+
+import demo
+
+
+class DemoContractTests(unittest.TestCase):
+    def test_all_cells_exist(self):
+        self.assertEqual(len(demo.CELLS), 9)
+        self.assertIn("b2", demo.CELLS)
+
+    def test_home_target_has_six_controls(self):
+        target = demo.arm_target(.20, 0.0, .19)
+        self.assertEqual(target.shape, (6,))
+
+    def test_unreachable_target_rejected(self):
+        with self.assertRaises(ValueError):
+            demo.arm_target(1.0, 0.0, .19)
+
+
+if __name__ == "__main__":
+    unittest.main()

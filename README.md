@@ -1,5 +1,16 @@
 # Desktop Arm
 
+Project rules live in [AGENTS.md](AGENTS.md). Start with [docs/PLAN.md](docs/PLAN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/HARDWARE.md](docs/HARDWARE.md).
+
+## Development checks
+
+```sh
+make test
+git diff --check
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch, PR, cleanup, and main-protection rules. Upstream model links and the fetch command are in [docs/RESOURCES.md](docs/RESOURCES.md).
+
 A low-cost desktop arm for moving small objects and playing tabletop games.
 The first task moves a 36 mm block from a pickup area to a chosen tic-tac-toe
 cell. The simulated jaws carry the block using contact and friction.

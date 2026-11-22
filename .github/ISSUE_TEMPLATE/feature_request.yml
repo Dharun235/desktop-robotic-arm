@@ -1,0 +1,19 @@
+name: Feature request
+description: Propose a focused capability or experiment.
+title: "feat: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: What personal task does this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Measurable behavior, tests, and hardware safety conditions.
+    validations:
+      required: true

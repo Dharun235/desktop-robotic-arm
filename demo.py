@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
-from math import acos, atan2, hypot, radians, sin, tan
+from math import acos, atan2, cos, hypot, radians, sin, tan
 from pathlib import Path
 from time import perf_counter, sleep
 
