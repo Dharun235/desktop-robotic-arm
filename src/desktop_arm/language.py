@@ -61,6 +61,17 @@ class TaskReader:
         return Task("pick" if relation is None else "place", obj, relation, target)
 
 
+    def rank(self, text: str, labels: list[str]) -> list[tuple[str, float]]:
+        """Order detector `labels` by how well each names the object to move in `text`.
+
+        Returns (label, confidence) best first; used to pick YOLOE vocabulary prompts.
+        """
+        task = {"object": {"labels": labels, "multi_label": True, "cls_threshold": 0.0}}
+        found = self.model.classify_text(text, task, threshold=0.0, include_confidence=True)
+        scored = [(d["label"], float(d["confidence"])) for d in found.get("object") or []]
+        return sorted(scored, key=lambda item: -item[1])
+
+
 def _resolve(words: str | None, previous: str | None, text: str) -> str:
     """Object words with a pronoun replaced by `previous`; ValueError if there are none."""
     words = (words or "").strip().lower()

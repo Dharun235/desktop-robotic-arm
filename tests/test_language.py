@@ -46,6 +46,10 @@ class ReaderTests(unittest.TestCase):
         task = self.reader.read("move the red block in front of the green cylinder")
         self.assertEqual(task.relation, "front")
 
+    def test_rank_picks_label_for_described_object(self):
+        ranked = self.reader.rank("grab the little plumber figure", ["plumber", "figurine", "pipe"])
+        self.assertEqual(ranked[0][0], "figurine")  # measured 0.99 vs plumber 0.47
+
 
 if __name__ == "__main__":
     unittest.main()
