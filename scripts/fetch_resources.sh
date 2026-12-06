@@ -2,27 +2,13 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out_dir="$repo_root/resources/so101"
-mkdir -p "$out_dir/assets"
-
-# Keep this script explicit: upstream layout can change, and silent downloads are dangerous.
-# Pinned to an upstream commit so the MJCF and meshes stay reproducible.
-commit="141aea7bcac2744d92998e30268c413202a56f96"
-base="https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/$commit/Simulation/SO101"
-for file in scene.xml so101_new_calib.xml joints_properties.xml; do
-  curl --fail --location --silent --show-error "$base/$file" -o "$out_dir/$file"
-done
+# SO-101 meshes the ParaFlex model uses (TheRobotStudio/SO-ARM100, Apache-2.0).
 meshes=(
   base_motor_holder_so101_v1 base_so101_v2 motor_holder_so101_base_v1
   motor_holder_so101_wrist_v1 moving_jaw_so101_v1 rotation_pitch_so101_v1
   sts3215_03a_no_horn_v1 sts3215_03a_v1 under_arm_so101_v1 upper_arm_so101_v1
   waveshare_mounting_plate_so101_v2 wrist_roll_follower_so101_v1 wrist_roll_pitch_so101_v2
 )
-for mesh in "${meshes[@]}"; do
-  curl --fail --location --silent --show-error "$base/assets/$mesh.stl" -o "$out_dir/assets/$mesh.stl"
-done
-printf 'Downloaded SO-101 resources (commit %s) to %s\n' "$commit" "$out_dir"
-printf 'Review upstream license and commit/version before using on hardware.\n'
 
 # ParaFlex parallel Fin Ray gripper on SO-101 (Apache-2.0), pinned.
 pf_commit="1ab50db74763c2b00b6c58332df1f78316a91136"
@@ -52,11 +38,11 @@ done
 printf 'Downloaded Robonine gripper model (commit %s) to %s\n' "$rb_commit" "$rb_dir"
 
 # Google Scanned Objects as MuJoCo models (kevinzakka/mujoco_scanned_objects, MIT; the scans
-# are CC-BY 4.0, Google). Sparse checkout of the tabletop toys and dishes, pinned.
+# are CC-BY 4.0, Google). Sparse checkout, pinned, of every `asset` named in scenes/*.toml:
+# add an object to a scene, re-run this, and it is fetched.
 so_commit="6ff8d275cebfd5b47e49685e3cfbe64b20e49a3c"
 so_dir="$repo_root/resources/scanned_objects"
-so_models=(SCHOOL_BUS Nintendo_Mario_Action_Figure Schleich_Lion_Action_Figure
-  Android_Figure_Orange Cole_Hardware_Saucer_Glazed_6 Ecoforms_Plant_Saucer_S14MOCHA)
+so_models=($(sed -n 's/^asset *= *"\(.*\)".*/\1/p' "$repo_root"/scenes/*.toml | sort -u))
 if [ ! -d "$so_dir/.git" ]; then
   git clone --quiet --filter=blob:none --no-checkout \
     https://github.com/kevinzakka/mujoco_scanned_objects.git "$so_dir"

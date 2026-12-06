@@ -23,6 +23,17 @@ base-384 at MIN_MATCH accepted 29/36 true and 16/252 false pairs in 68 ms per cu
 rejected all 3 wrong objects the loop had picked without it (scores <= 0.024). Small
 chat VLMs were near chance: SmolVLM-256M/500M and LFM2.5-VL-450M accepted 7-8/36 true pairs
 at P(yes) 0.5, at 170-200 ms per phrase.
+
+Click selection (the other way to name an object): `Segmenter` turns clicked points into a
+mask (MobileSAM, point prompts; left click adds, right click removes) and `Verifier.names`
+suggests what it is. Measured on the same survey views, clicking each object's centre: 14 of
+17 object-view clicks measured within 10 mm (the misses were cut by the image edge or a
+10-pixel figure) at 180 ms; SAM2.1-tiny gave the same masks at 310 ms. Names come from
+SigLIP2 against YOLOE's vocabulary ("mountain lion", "bowl", "cartoon character"; the toy
+bus read as "eraser"): only shown to the user, never used to decide anything. The image
+embeddings behind them are: `tabletop.TabletopSim.segment` matches typed words against them
+(`Verifier.scores`) before trying any detector prompt. YOLOE's own
+prompt-free labels were unusable ("sloth" for the lion, "juggle" for the plumber figure).
 """
 
 from collections.abc import Callable
@@ -51,6 +62,8 @@ CHECK_MODEL = "google/siglip2-base-patch16-384"  # Apache-2.0, 375M parameters
 CHECK_TEXT = "a photo of a {}, a small toy seen from above."  # beat plain "a photo of a {}"
 MIN_MATCH = 0.03  # SigLIP2 sigmoid score; the 3 wrong picks scored <= 0.024, see above
 CROP_MARGIN = 0.15  # cut-out margin, fraction of the object's larger side, plus 8 px
+SEGMENTER = "mobile_sam.pt"  # Apache-2.0, 40 MB; Ultralytics downloads it on first use
+NAMES = 3  # name suggestions shown for a clicked object
 
 
 @dataclass(frozen=True, eq=False)
@@ -84,24 +97,97 @@ class Verifier:
         self.processor = AutoProcessor.from_pretrained(model)
         self.model = AutoModel.from_pretrained(model).to(self.device).eval()
         self.texts: dict[str, object] = {}  # words -> unit text embedding
+        self.vocabulary: object | None = None  # text embeddings for `names`, on first use
 
     def match(self, rgb: np.ndarray, pixels: np.ndarray, words: str) -> float:
         """Score in 0..1 that the object at `pixels` (N, 2 row, col) of `rgb` is `words`."""
+        return float(self.scores([self.embed(rgb, pixels)], words)[0])
+
+    def scores(self, embeddings: list, words: str) -> np.ndarray:
+        """Scores in 0..1 that each image embedding (from `embed`) shows `words`.
+
+        Cheap: one text encoding (cached per words) and a dot product per embedding.
+        """
+        import torch
+
+        with torch.no_grad():
+            if words not in self.texts:
+                self.texts[words] = self._encode([words])
+            logit = (torch.cat(embeddings) @ self.texts[words].T) * self.model.logit_scale.exp()
+            return torch.sigmoid(logit + self.model.logit_bias)[:, 0].cpu().numpy()
+
+    def embed(self, rgb: np.ndarray, pixels: np.ndarray) -> object:
+        """Unit image embedding (1, D tensor) of the cut-out around `pixels` (N, 2 row, col)."""
         import torch
 
         rows, cols = pixels[:, 0], pixels[:, 1]
         pad = int(CROP_MARGIN * max(np.ptp(rows), np.ptp(cols))) + 8
         crop = rgb[max(rows.min() - pad, 0):rows.max() + pad + 1,
                    max(cols.min() - pad, 0):cols.max() + pad + 1]
+        inputs = self.processor(images=[crop], return_tensors="pt").to(self.device)
         with torch.no_grad():
-            if words not in self.texts:
-                inputs = self.processor(text=[CHECK_TEXT.format(words)], padding="max_length",
-                                        max_length=64, return_tensors="pt").to(self.device)
-                self.texts[words] = _unit(self.model.get_text_features(**inputs))
-            inputs = self.processor(images=[crop], return_tensors="pt").to(self.device)
-            image = _unit(self.model.get_image_features(**inputs))
-            logit = (image @ self.texts[words].T) * self.model.logit_scale.exp()
-            return float(torch.sigmoid(logit + self.model.logit_bias)[0, 0])
+            return _unit(self.model.get_image_features(**inputs))
+
+    def names(self, embedding: object, vocabulary: list[str]) -> list[str]:
+        """NAMES likeliest of `vocabulary` (YOLOE's names) for an image embedding.
+
+        The vocabulary's text embeddings are built once (25 s on an M2) and cached in MODELS.
+        """
+        import torch
+
+        if self.vocabulary is None:
+            cache = MODELS / "siglip2_vocab_embeddings.npy"
+            texts = np.load(cache) if cache.exists() else None
+            if texts is None or len(texts) != len(vocabulary):
+                with torch.no_grad():
+                    texts = torch.cat([self._encode(vocabulary[i:i + 256]).cpu() for i in
+                                       range(0, len(vocabulary), 256)]).numpy()
+                np.save(cache, texts.astype(np.float16))
+            self.vocabulary = torch.from_numpy(texts.astype(np.float32))
+        with torch.no_grad():
+            scores = (embedding.cpu() @ self.vocabulary.T)[0]
+        return [vocabulary[i] for i in torch.topk(scores, NAMES).indices.tolist()]
+
+    def _encode(self, words: list[str]) -> object:
+        """Unit text embeddings of CHECK_TEXT filled with each of `words`."""
+        inputs = self.processor(text=[CHECK_TEXT.format(w) for w in words],
+                                padding="max_length", max_length=64,
+                                return_tensors="pt").to(self.device)
+        return _unit(self.model.get_text_features(**inputs))
+
+
+class Segmenter:
+    """MobileSAM: the mask of whatever is under clicked points."""
+
+    def __init__(self, weights: str = SEGMENTER, device: str | None = None):
+        import torch
+        from ultralytics import SAM  # heavy import, only when made
+
+        MODELS.mkdir(parents=True, exist_ok=True)
+        with chdir(MODELS):
+            self.model = SAM(weights)
+        self.device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
+
+    def mask(self, rgb: np.ndarray, points: list[tuple[int, int, bool]],
+             hidden: np.ndarray | None = None) -> np.ndarray:
+        """Pixels (N, 2 row, col) of the object at `points` (row, col, keep).
+
+        keep=False points mark parts to leave out. `hidden` pixels (the gripper) are painted
+        grey first and never returned. Empty when nothing is found.
+        """
+        image = rgb.copy()
+        if hidden is not None:
+            image[hidden] = HIDDEN_GREY
+        result = self.model(np.ascontiguousarray(image[..., ::-1]),
+                            points=[[c, r] for r, c, _ in points],
+                            labels=[int(keep) for _, _, keep in points],
+                            verbose=False, device=self.device)[0]
+        if result.masks is None:
+            return np.zeros((0, 2), int)
+        mask = result.masks.data.cpu().numpy()[0] > 0.5
+        if hidden is not None:
+            mask &= ~hidden
+        return np.argwhere(mask)
 
 
 class Detector:
@@ -156,11 +242,19 @@ class Detector:
 
     def shortlist(self, words: str) -> list[tuple[str, float]]:
         """SHORTLIST vocabulary names closest to `words` with their encoder cosine, best first."""
-        if self.vocabulary is None:
-            self.vocabulary = _load_vocabulary(self.model)
-        names, embeddings = self.vocabulary
+        names, embeddings = self._vocabulary()
         similarity = embeddings @ _embed(self.model, [words])[0]
         return [(names[i], float(similarity[i])) for i in np.argsort(-similarity)[:SHORTLIST]]
+
+    def labels(self) -> list[str]:
+        """YOLOE's vocabulary: the 4585 names of its prompt-free model."""
+        return self._vocabulary()[0]
+
+    def _vocabulary(self) -> tuple[list[str], np.ndarray]:
+        """Vocabulary names and their unit text embeddings, loaded on first use."""
+        if self.vocabulary is None:
+            self.vocabulary = _load_vocabulary(self.model)
+        return self.vocabulary
 
 
 def candidates(words: str, shortlist: list[tuple[str, float]],

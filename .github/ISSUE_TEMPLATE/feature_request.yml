@@ -14,6 +14,6 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: Measurable behavior, tests, and hardware safety conditions.
+      description: Measurable behavior and tests.
     validations:
       required: true

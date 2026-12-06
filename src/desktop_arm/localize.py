@@ -112,14 +112,15 @@ def obstacles(depth: np.ndarray, camera: Camera, named: list[np.ndarray],
     for pixels in named:
         taken[pixels[:, 0], pixels[:, 1]] = 1
     taken = cv2.dilate(taken, np.ones((2 * MASK_GROW + 1,) * 2, np.uint8))
-    count, labels = cv2.connectedComponents((mask & (taken == 0)).astype(np.uint8), 4)
-    found = []
-    for index in range(1, count):
-        blob = Detection2D(OBSTACLE, np.argwhere(labels == index), 0.0, "")
-        obj = localize(blob, depth, camera, ignore)
-        if obj is not None:
-            found.append(obj)
-    return found
+    found = [localize(Detection2D(OBSTACLE, pixels, 0.0, ""), depth, camera, ignore)
+             for pixels in blobs(mask & (taken == 0))]
+    return [obj for obj in found if obj is not None]
+
+
+def blobs(mask: np.ndarray) -> list[np.ndarray]:
+    """Pixels (N, 2 row, col) of each 4-connected region of a bool image."""
+    count, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=4)
+    return [np.argwhere(labels == index) for index in range(1, count)]
 
 
 def merge_views(views: list[list[Object3D]]) -> list[Object3D]:

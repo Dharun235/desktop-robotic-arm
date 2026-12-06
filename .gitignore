@@ -6,9 +6,8 @@ __pycache__/
 resources/
 captures/
 logs/
-ros2_ws/build/
-ros2_ws/install/
-ros2_ws/log/
 *.egg-info/
 MUJOCO_LOG.TXT
 .ruff_cache/
+uv.lock
+dataflow/out/

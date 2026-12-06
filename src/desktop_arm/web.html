@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop arm</title>
+<style>
+  :root { --bg: #fafaf8; --ink: #222; --muted: #888; --line: #e4e2dc; --pick: #3cc85a;
+          --place: #468cff; --bad: #c2410c; --run: #d99a16; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181a; --ink: #eee; --muted: #8a8a8a; --line: #333; --bad: #f08a5d; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px;
+         grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .col { display: grid; gap: 10px; min-width: 0; }
+  form, .row { display: flex; gap: 8px; align-items: center; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border-radius: 8px;
+          border: 1px solid var(--line); background: transparent; color: var(--ink); }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; cursor: pointer;
+           background: var(--ink); color: var(--bg); }
+  button.plain { background: none; color: var(--muted); padding: 8px 4px; }
+  button:disabled { opacity: .4; cursor: default; }
+  #status { color: var(--muted); font-size: 14px; min-height: 20px; }
+  #status.bad { color: var(--bad); }
+  #rec.on { color: var(--bad); }
+  #videos { font-size: 14px; display: flex; gap: 12px; }
+  #videos a { color: var(--place); }
+  #chosen { font-size: 14px; }
+  #chosen i { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+              margin: 0 5px 0 0; }
+  .views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  img { width: 100%; display: block; border-radius: 6px; background: var(--line); }
+  .views img { aspect-ratio: 1; cursor: crosshair; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+  ol > li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; }
+  .mark { color: var(--muted); }
+  .active .mark { color: var(--run); }
+  .done .mark { color: var(--pick); }
+  .failed .mark, .failed p:last-of-type { color: var(--bad); }
+  .waiting b { color: var(--muted); font-weight: 400; }
+  li p { margin: 0; color: var(--muted); font-size: 13px; }
+  .shots { display: flex; gap: 6px; margin-top: 4px; }
+  .shots img { width: 72px; height: 72px; object-fit: cover; }
+</style>
+</head>
+<body>
+<main>
+  <div class="col">
+    <form id="say">
+      <input id="text" autocomplete="off"
+             placeholder="Type a command, or click an object in the images">
+      <button>Do it</button>
+      <button type="button" class="plain" id="rec" title="record the side and wrist cameras">● Record</button>
+    </form>
+    <div class="row" id="clicked" hidden>
+      <span id="chosen"></span>
+      <button id="go">Go</button>
+      <button class="plain" id="clear">clear</button>
+    </div>
+    <div id="status">starting…</div>
+    <div id="videos" hidden></div>
+    <div class="views" id="views"></div>
+  </div>
+  <div class="col">
+    <img id="live" alt="live: side camera and wrist camera">
+    <ol id="steps"></ol>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MARK = { waiting: "○", active: "●", done: "✓", failed: "✕" };
+let state = { version: -1, views: 0, pixels: 960, steps: [] };
+
+async function post(path, body = {}) {
+  await fetch(path, { method: "POST", body: JSON.stringify(body) });
+  poll();
+}
+
+function el(tag, props = {}, text = "") {
+  const node = Object.assign(document.createElement(tag), props);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function buildViews(count) {
+  $("views").innerHTML = "";
+  for (let i = 0; i < count; i++) {
+    const img = el("img", { alt: `camera view ${i + 1}` });
+    const click = (event, keep) => {
+      event.preventDefault();
+      const r = img.getBoundingClientRect();
+      post("/api/click", { view: i, keep,
+        row: Math.floor((event.clientY - r.top) / r.height * state.pixels),
+        col: Math.floor((event.clientX - r.left) / r.width * state.pixels) });
+    };
+    img.onclick = (e) => click(e, true);
+    img.oncontextmenu = (e) => click(e, false);
+    $("views").appendChild(img);
+  }
+}
+
+function renderSteps(steps) {
+  $("steps").innerHTML = "";
+  for (const step of steps) {
+    const li = el("li", { className: step.status });
+    li.appendChild(el("span", { className: "mark" }, MARK[step.status]));
+    const body = el("div");
+    body.appendChild(el("b", {}, step.title));
+    for (const line of step.lines) body.appendChild(el("p", {}, line));
+    if (step.images.length) {
+      const shots = el("div", { className: "shots" });
+      for (const image of step.images)
+        shots.appendChild(el("img", { src: image.src, title: image.caption }));
+      body.appendChild(shots);
+    }
+    li.appendChild(body);
+    $("steps").appendChild(li);
+  }
+}
+
+function status(s) {
+  if (s.busy) return s.stage === "look" || s.stage === "starting" ? "looking at the table…"
+                                                                   : `working: ${s.stage}`;
+  if (s.notice) return `can't: ${s.notice}`;
+  if (s.pick && !s.place) return "click where it goes (or Go to just hold it); right-click trims";
+  if (s.pick && s.place) return "press Go";
+  if (s.holding) return `holding the ${s.holding}`;
+  return "ready";
+}
+
+function render(s) {
+  if (s.views !== state.views) buildViews(s.views);
+  if (s.version !== state.version)
+    [...$("views").children].forEach((img, i) => img.src = `/view/${i}.jpg?v=${s.version}`);
+  if (JSON.stringify(s.steps) !== JSON.stringify(state.steps)) renderSteps(s.steps);
+  state = s;
+  $("status").textContent = status(s);
+  $("status").classList.toggle("bad", !s.busy && !!s.notice);
+  $("clicked").hidden = !s.pick && !s.place;
+  $("chosen").innerHTML = "";
+  if (s.pick) $("chosen").append(el("i", { style: "background: var(--pick)" }), s.pick, "  ");
+  if (s.place) $("chosen").append(el("i", { style: "background: var(--place)" }), s.place);
+  for (const b of document.querySelectorAll("button:not(#rec)")) b.disabled = s.busy;
+  $("rec").classList.toggle("on", s.recording);
+  $("rec").textContent = s.recording ? "■ Stop" : "● Record";
+  $("videos").hidden = !s.videos.length;
+  $("videos").replaceChildren("videos:", ...s.videos.map((name) =>
+    el("a", { href: `/captures/${name}`, download: name }, name)));
+}
+
+async function poll() {
+  try { render(await (await fetch("/api/state")).json()); } catch (e) { /* restarting */ }
+}
+
+function live() {
+  const img = new Image();
+  img.onload = () => { $("live").src = img.src; setTimeout(live, 100); };
+  img.onerror = () => setTimeout(live, 1000);
+  img.src = `/live.jpg?t=${Date.now()}`;
+}
+
+$("say").onsubmit = (e) => {
+  e.preventDefault();
+  if ($("text").value.trim()) post("/api/say", { text: $("text").value.trim() });
+};
+$("go").onclick = () => post("/api/go");
+$("clear").onclick = () => post("/api/clear");
+$("rec").onclick = () => post("/api/record", { on: !state.recording });
+setInterval(poll, 400);
+poll();
+live();
+</script>
+</body>
+</html>

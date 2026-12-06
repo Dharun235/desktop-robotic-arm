@@ -60,7 +60,6 @@ class TaskReader:
         target = _resolve(target, previous, text) if target else None
         return Task("pick" if relation is None else "place", obj, relation, target)
 
-
     def rank(self, text: str, labels: list[str]) -> list[tuple[str, float]]:
         """Order detector `labels` by how well each names the object to move in `text`.
 

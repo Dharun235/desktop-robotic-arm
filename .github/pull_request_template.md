@@ -6,16 +6,11 @@
 
 - [ ] `make test`
 - [ ] `git diff --check`
-- [ ] MuJoCo simulation run, or limitation explained
+- [ ] `make lint`
+- [ ] MuJoCo run of the changed behaviour (command and measured result below)
 - [ ] Docs/docstrings updated
 - [ ] No dead, duplicate, or commented-out code added
 
-## Hardware safety
-
-- [ ] No physical motion
-- [ ] Simulation only
-- [ ] Physical motion; speed/force limits and rollback described below
-
 ## Notes / risks
 
-<!-- Calibration, dependency, ROS, chess.com, or hardware risks. -->
+<!-- Dependency, model, scene or dataflow changes; rollback path. -->

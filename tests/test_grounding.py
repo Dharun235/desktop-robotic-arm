@@ -61,3 +61,25 @@ class ResolveTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaceAtTests(unittest.TestCase):
+    def test_clicked_dish_is_on_it(self):
+        goal = grounding.place_at(LION, SAUCER, None, SCENE, 0.038)
+        self.assertEqual(goal.place_xy, (0.24, 0.15))
+        self.assertAlmostEqual(goal.support_top, 0.014)
+
+    def test_clicked_table_spot(self):
+        goal = grounding.place_at(LION, None, (0.20, 0.0), SCENE, 0.038)
+        self.assertEqual((goal.place_xy, goal.support_top), ((0.20, 0.0), 0.0))
+
+    def test_no_spot_holds(self):
+        self.assertIsNone(grounding.place_at(LION, None, None, SCENE, 0.038).place_xy)
+
+    def test_spot_next_to_an_object_rejected(self):
+        with self.assertRaisesRegex(ValueError, "bus is in the way"):
+            grounding.place_at(LION, None, (0.29, 0.06), SCENE, 0.038)
+
+    def test_clicked_flat_object_cannot_be_picked(self):
+        with self.assertRaisesRegex(ValueError, "flat"):
+            grounding.place_at(SAUCER, None, (0.20, 0.0), SCENE, 0.038)

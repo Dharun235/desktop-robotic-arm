@@ -2,7 +2,7 @@
 
 `ArmController` is the control stage (7) for every simulation in this package: IK pose search
 (nearest previous pose, lean and seed fallbacks) and smooth actuator interpolation with a
-per-step hook, so a viewer, a logger or a ROS node can observe the state.
+per-step hook, so a viewer, a logger or a dataflow node can observe the state.
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -90,8 +90,7 @@ def robot_pixels(model: mujoco.MjModel, data: mujoco.MjData, camera: str, root: 
                  size: int = 480) -> np.ndarray:
     """Pixels (bool, size x size) of camera `camera` that show the robot rooted at body `root`.
 
-    The wrist camera sees the gripper at a fixed place for a given jaw opening; on the real
-    arm this mask is calibrated once per opening with nothing on the table.
+    The wrist camera sees the gripper at a fixed place for a given jaw opening.
     """
     with mujoco.Renderer(model, height=size, width=size) as renderer:
         renderer.enable_segmentation_rendering()

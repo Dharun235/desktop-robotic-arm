@@ -38,6 +38,14 @@ class FrameTests(unittest.TestCase):
         point = turned.to_world(np.array([0.1, 0.0, -0.5]))
         self.assertTrue(np.allclose(point, [1.0, 2.1, 0.0]))
 
+    def test_project_inverts_back_project(self):
+        depth = np.full((200, 200), 0.5)
+        world = CAMERA.to_world(CAMERA.back_project(depth))
+        for row, col in ((0, 0), (37, 151), (199, 199)):
+            self.assertEqual(CAMERA.project(world[row, col]), (row, col))
+        self.assertIsNone(CAMERA.project(np.array([1.0, 0.0, 0.0])))  # outside the image
+        self.assertIsNone(CAMERA.project(np.array([0.0, 0.0, 1.0])))  # behind the camera
+
 
 class LocalizeTests(unittest.TestCase):
     def setUp(self):
@@ -67,7 +75,7 @@ class LocalizeTests(unittest.TestCase):
         self.assertEqual(measure("dish", self.dish, self.depth).kind, "flat")
 
     def test_dish_with_toy_in_it_stays_flat(self):
-        depth, (dish, toy) = scene([
+        depth, (dish, _) = scene([
             (0.01, lambda r, c: (r - 100) ** 2 + (c - 100) ** 2 < 40 ** 2),
             (0.04, lambda r, c: (abs(r - 100) < 8) & (abs(c - 100) < 8)),
         ])
@@ -90,6 +98,13 @@ class LocalizeTests(unittest.TestCase):
         self.assertIsNone(measure("a", centre, depth, [(0.0, 0.0, 0.05)]))
         self.assertIsNone(measure("b", high, depth))
         self.assertIsNone(measure("c", edge, depth))
+
+
+class BlobTests(unittest.TestCase):
+    def test_touching_diagonally_are_separate(self):
+        mask = np.zeros((5, 5), bool)
+        mask[0:2, 0:2] = mask[2:4, 2:4] = True
+        self.assertEqual(sorted(len(b) for b in localize.blobs(mask)), [4, 4])
 
 
 class MergeViewsTests(unittest.TestCase):

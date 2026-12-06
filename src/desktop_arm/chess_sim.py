@@ -201,7 +201,7 @@ def build_model(fen: str = START_FEN) -> mujoco.MjModel:
 
 
 # Approach lean (radians) tried in order; near ranks need the gripper leaned outward so its
-# body clears the shoulder link (see docs/SIMULATION.md).
+# body clears the shoulder link (squares closer than ~0.14 m from the base).
 TILTS = tuple(np.radians(t) for t in (0, 10, 20, 30, 35))
 # Jaws are symmetric, so +d and -d grip alike; the order only matters as IK fallback.
 DIAGONALS = tuple(np.array([x, y, 0.0]) / np.sqrt(2)

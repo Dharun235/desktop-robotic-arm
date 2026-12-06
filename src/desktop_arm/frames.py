@@ -2,8 +2,8 @@
 
 A `Camera` follows the MuJoCo convention: it looks along its own -z, image columns grow along
 its +x and image rows grow along its -y. `back_project` turns a depth image into points in the
-camera frame; `to_world` applies the camera pose. In simulation the pose comes from the model
-(`sim.capture_rgbd`); on the real arm it will come from calibration.
+camera frame; `to_world` applies the camera pose; `project` goes the other way, world point
+-> pixel. The pose comes from the MuJoCo model (`sim.capture_rgbd`).
 """
 
 from dataclasses import dataclass
@@ -35,3 +35,13 @@ class Camera:
     def to_world(self, points: np.ndarray) -> np.ndarray:
         """Camera-frame points (..., 3) -> world frame."""
         return points @ self.rotation.T + self.position
+
+    def project(self, point: np.ndarray) -> tuple[int, int] | None:
+        """Pixel (row, col) showing world `point` (3,), or None when outside the image."""
+        local = (np.asarray(point) - self.position) @ self.rotation
+        if local[2] >= 0:
+            return None  # behind the camera
+        size = self.metres_per_pixel(-local[2])
+        row = int(np.floor(self.height / 2 - local[1] / size))
+        col = int(np.floor(self.width / 2 + local[0] / size))
+        return (row, col) if 0 <= row < self.height and 0 <= col < self.width else None

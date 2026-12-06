@@ -1,4 +1,4 @@
-.PHONY: lint test sim chess grippers tabletop fetch-resources ros-up ros-sim
+.PHONY: lint test sim chess grippers tabletop dataflow fetch-resources
 
 lint:
 	ruff check .
@@ -18,11 +18,8 @@ grippers:
 tabletop:
 	python -m desktop_arm.tabletop
 
+dataflow:
+	dora run dataflow/tabletop.yml
+
 fetch-resources:
 	bash scripts/fetch_resources.sh
-
-ros-up:
-	scripts/ros up
-
-ros-sim:
-	scripts/ros sim

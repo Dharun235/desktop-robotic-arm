@@ -10,8 +10,14 @@ requires-python = ">=3.11"
 dependencies = ["mujoco>=3.3,<4", "numpy>=1.26,<3", "gliner2>=2.2,<3", "ultralytics>=8.4,<9",
                 "transformers>=5,<6"]
 
+[project.optional-dependencies]
+dataflow = ["dora-rs>=1.2,<2", "dora-rs-cli>=1.2,<2", "rerun-sdk>=0.45,<0.46", "pyarrow>=20"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+desktop_arm = ["web.html"]
 
 [tool.ruff]
 line-length = 100

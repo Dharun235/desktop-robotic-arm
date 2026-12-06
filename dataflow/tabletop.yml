@@ -1,0 +1,42 @@
+# The simulated tabletop arm as a dora-rs dataflow, viewed in Rerun. With the venv active:
+#
+#   dora run dataflow/tabletop.yml                     # terminal 1; opens the Rerun viewer
+#   python -m desktop_arm.dataflow.say look            # terminal 2: what is on the table
+#   python -m desktop_arm.dataflow.say "put the toy lion on the orange saucer"
+#
+# Messages: src/desktop_arm/dataflow/messages.py. Env: REALTIME=0 (arm) runs physics as
+# fast as possible; RERUN_SAVE=run.rrd (viewer) records to a file instead of the viewer;
+# SCENE=animals (both) loads scenes/animals.toml instead of scenes/tabletop.toml.
+nodes:
+  - id: arm
+    path: python
+    args: -m desktop_arm.dataflow.arm
+    inputs:
+      command: say/command
+      tick:
+        source: dora/timer/millis/500
+        queue_size: 1
+    outputs: [joints, qpos, wrist_image, survey_image, segments, table, measured, goal, stage,
+              result]
+
+  - id: viewer
+    path: python
+    args: -m desktop_arm.dataflow.viewer
+    inputs:
+      qpos: {source: arm/qpos, queue_size: 2}
+      joints: arm/joints
+      wrist_image: {source: arm/wrist_image, queue_size: 1}
+      survey_image: {source: arm/survey_image, queue_size: 3}
+      segments: arm/segments
+      table: arm/table
+      measured: arm/measured
+      goal: arm/goal
+      stage: arm/stage
+      result: arm/result
+
+  - id: say
+    path: dynamic
+    inputs:
+      stage: arm/stage
+      result: arm/result
+    outputs: [command]

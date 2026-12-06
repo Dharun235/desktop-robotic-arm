@@ -1,0 +1,56 @@
+# Default tabletop scene: what stands on the table in front of the arm.
+#
+# Copy this file to make a new scene, then run it with
+#   python -m desktop_arm.tabletop --scene <file name without .toml>
+# (also `desktop_arm.web --scene`, and `SCENE=<name> dora run dataflow/tabletop.yml`).
+#
+# One [[object]] per thing on the table:
+#   name   body name, unique; free text, the robot never reads it (it finds objects by sight)
+#   asset  folder in resources/scanned_objects/models (`make fetch-resources`);
+#          `python -m desktop_arm.tabletop --assets` lists them with their sizes
+#   scale  size factor; a toy must end up narrower than the 50 mm gripper opening on one side
+#   xy     position in m from the shoulder-pan axis: +x away from the arm, +y to its left.
+#          Reach is about 0.12-0.31 m; the survey camera sees |y| < 0.27 m.
+#   yaw    rad about z (optional, default 0)
+#   mass   kg (optional, default 0.03)
+# Objects under 20 mm tall (after scaling) are treated as dishes: things are put on them.
+# Sizes below are after scaling, x by y by z.
+
+[[object]]
+name = "bus"
+asset = "SCHOOL_BUS"
+scale = 1.0
+xy = [0.20, -0.07]  # 32 x 98 x 38 mm
+
+[[object]]
+name = "mario"
+asset = "Nintendo_Mario_Action_Figure"
+scale = 0.5
+xy = [0.25, 0.03]  # 32 x 27 x 51 mm
+
+[[object]]
+name = "lion"
+asset = "Schleich_Lion_Action_Figure"
+scale = 0.6
+xy = [0.27, -0.12]  # 69 x 25 x 42 mm
+yaw = 0.5
+
+[[object]]
+name = "android"
+asset = "Android_Figure_Orange"
+scale = 0.6
+xy = [0.17, 0.07]  # 40 x 28 x 49 mm
+
+[[object]]
+name = "orange_saucer"
+asset = "Cole_Hardware_Saucer_Glazed_6"
+scale = 0.55
+xy = [0.19, 0.16]  # 88 x 88 x 17 mm
+mass = 0.1
+
+[[object]]
+name = "brown_saucer"
+asset = "Ecoforms_Plant_Saucer_S14MOCHA"
+scale = 0.55
+xy = [0.15, -0.17]  # 81 x 81 x 15 mm
+mass = 0.1
