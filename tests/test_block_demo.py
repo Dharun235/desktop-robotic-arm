@@ -1,6 +1,6 @@
 import unittest
 
-import demo
+from desktop_arm import block_demo as demo
 
 
 class DemoContractTests(unittest.TestCase):

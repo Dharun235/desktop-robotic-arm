@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Operate the ROS 2 (Jazzy) sim from the Mac with plain Docker on Colima. Usage:
+#   scripts/ros up                 start Colima, build the image, start the container, colcon build
+#   scripts/ros sim [args]         run the sim node (e.g. realtime:=false llm:=qwen2.5:1.5b)
+#   scripts/ros say "put the red cube on the white plate"
+#   scripts/ros objects            list what the camera sees
+#   scripts/ros shell              bash inside the container (ROS sourced)
+#   scripts/ros down               stop and remove the container
+set -euo pipefail
+cd "$(dirname "$0")/.."
+IMAGE=desktop-arm-ros:jazzy
+NAME=desktop-arm-ros
+
+ROS_ENV='source /opt/ros/jazzy/setup.bash; [ -f install/setup.bash ] && source install/setup.bash'
+in_ros() { docker exec -i "$NAME" bash -c "$ROS_ENV; $*"; }
+
+case "${1:-}" in
+  up)
+    colima status >/dev/null 2>&1 || colima start
+    DOCKER_BUILDKIT=0 docker build -t "$IMAGE" ros2_ws
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    # Writable mount: colcon writes ros2_ws/build, install and log (git-ignored).
+    docker run -d --name "$NAME" -v "$PWD:/workspace" -e ROS_DOMAIN_ID=42 \
+      -e OLLAMA_URL=http://host.lima.internal:11434 "$IMAGE" sleep infinity
+    in_ros "colcon build --symlink-install"
+    ;;
+  build) in_ros "colcon build --symlink-install" ;;
+  sim) shift; in_ros "ros2 launch desktop_arm_ros sim.launch.py $*" ;;
+  say) shift; in_ros "ros2 run desktop_arm_ros say $(printf '%q ' "$@")" ;;
+  objects) in_ros "ros2 run desktop_arm_ros say --list" ;;
+  shell) docker exec -it "$NAME" bash ;;
+  down) docker rm -f "$NAME" ;;
+  *) sed -n '2,8p' "$0"; exit 1 ;;
+esac

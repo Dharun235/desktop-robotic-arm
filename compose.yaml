@@ -1,9 +1,0 @@
-services:
-  ros:
-    image: ros:jazzy-ros-base
-    working_dir: /workspace
-    volumes:
-      - .:/workspace:ro
-    environment:
-      ROS_DOMAIN_ID: "42"
-    command: ["sleep", "infinity"]

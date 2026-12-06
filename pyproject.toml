@@ -1,3 +1,17 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desktop-arm"
+version = "0.1.0"
+description = "MuJoCo simulation, planning and perception for a low-cost SO-101 desktop arm"
+requires-python = ">=3.11"
+dependencies = ["mujoco>=3.3,<4", "numpy>=1.26,<3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

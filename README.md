@@ -1,10 +1,11 @@
 # Desktop Arm
 
-Project rules live in [AGENTS.md](AGENTS.md). Start with [docs/PLAN.md](docs/PLAN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HARDWARE.md](docs/HARDWARE.md), and [docs/SIMULATION.md](docs/SIMULATION.md).
+Project rules live in [AGENTS.md](AGENTS.md); code style in [CLAUDE.md](CLAUDE.md). Start with [docs/PLAN.md](docs/PLAN.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/HARDWARE.md](docs/HARDWARE.md), and [docs/SIMULATION.md](docs/SIMULATION.md).
 
 ## Development checks
 
 ```sh
+make lint
 make test
 git diff --check
 ```
@@ -22,11 +23,12 @@ Use Python 3.11 or 3.12. On macOS, run MuJoCo natively.
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python demo.py --cell b2
-mjpython demo.py --viewer --camera --cell c3
+python -m pip install -r requirements-dev.txt   # installs the desktop_arm package (editable)
+make fetch-resources                              # SO-101, ParaFlex, Robonine models
+python -m desktop_arm.block_demo --cell b2
+mjpython -m desktop_arm.block_demo --viewer --camera --cell c3
 mkdir -p captures
-mjpython demo.py --camera --cell b2 --save-frame captures/b2-final.ppm
+mjpython -m desktop_arm.block_demo --camera --cell b2 --save-frame captures/b2-final.ppm
 ```
 
 On Linux, use `python` for the viewer command. The default headless run takes
@@ -41,7 +43,7 @@ Use `--save-frame` when live viewer is unavailable; it writes a final overhead P
 
 ```sh
 for cell in a1 a2 a3 b1 b2 b3 c1 c2 c3; do
-  python demo.py --cell "$cell" || break
+  python -m desktop_arm.block_demo --cell "$cell" || break
 done
 ```
 
@@ -57,8 +59,8 @@ SO-101 equivalents. Keep board coordinates and the pick/lift/place sequence.
 | Part | Start with |
 | --- | --- |
 | Arm | One SO-101 follower. It runs from software commands, so a leader is optional. |
-| Gripper | The stock servo-driven gripper. Try thin rubber pads and broad, flat-sided pieces first. |
-| Camera | One spare or inexpensive fixed overhead USB webcam. Keep the entire board and pickup area in frame. |
+| Gripper | [ParaFlex](https://github.com/FrederikHasecke/paraflex-gripper): printed parallel jaws with TPU Fin Ray fins, same STS3215 servo as the stock jaw. Simulated in `desktop_arm.chess_sim`. |
+| Camera | The 32x32 mm USB camera module in the ParaFlex wrist holder (~$10–15). It is the only camera. |
 | Compute | Your current Mac for perception and policy inference. |
 | Mounting | Clamp the arm to the desk. Use a rigid mount for the camera and a board that stays put. |
 
@@ -72,25 +74,36 @@ covers assembly, USB serial setup, and joint calibration.
 
 For game pieces, use blocks or taller tokens with flat grip faces. For thin
 pieces, try a small tray or holder that exposes an edge before redesigning the
-jaw. Record repeated pick success and placement error with the stock gripper
+jaw. Record repeated pick success and placement error with the gripper
 to see whether the jaw, camera, or calibration limits performance.
 
-## ROS 2 on Colima
+## Tell the arm what to do
 
-The Compose service gives you a Jazzy shell for ROS development. MuJoCo can
-run separately on the Mac. The service is a ROS environment for the future
-bridge.
+Typed commands drive the SO-101 + ParaFlex in MuJoCo: the wrist RGB-D camera (the only
+camera) finds the objects from a survey pose, the command is grounded in what it sees, and the arm picks and places. See
+[docs/LANGUAGE_CONTROL.md](docs/LANGUAGE_CONTROL.md).
 
 ```sh
-colima start
-docker --context colima compose up -d
-docker --context colima compose exec ros bash -lc 'source /opt/ros/jazzy/setup.bash && ros2 topic list'
-docker --context colima compose down
+python -m desktop_arm.tabletop "put the red cube on the white plate" "stack the blue cube on the red cube"
+python -m desktop_arm.tabletop                 # interactive prompt: arm> pick up the yellow cylinder
+mjpython -m desktop_arm.tabletop --viewer      # watch it live
+python -m desktop_arm.tabletop "pick up the blue cube" --record captures/demo.mp4   # MP4 + captions
 ```
 
-Keep USB serial and the webcam on the Mac initially. Add a host process for
-servo I/O and perception with an explicit connection to the ROS 2 container.
-That layout avoids making USB passthrough and cross-VM DDS discovery prerequisites.
+## ROS 2 (Jazzy on Colima)
+
+The same sim runs as a ROS 2 node with a `pick_place` action, `list_objects` service,
+`joint_states` and a wrist camera topic. See [docs/ROS2.md](docs/ROS2.md).
+
+```sh
+scripts/ros up                                   # Colima + container + colcon build
+scripts/ros sim                                  # terminal 1: the sim node
+scripts/ros say "put the red cube on the white plate"   # terminal 2
+scripts/ros objects
+```
+
+Keep USB serial and the webcam on the Mac for the real arm; the container runs ROS and
+the simulation.
 
 ## From the demo to the desk
 

@@ -6,7 +6,7 @@
 2. Create branch from `main`: `feature/<short-name>` or `fix/<short-name>`.
 3. Make smallest end-to-end change. Remove redundant/dead code in touched area.
 4. Add/update tests and docstrings. Update docs for behavior or interface changes.
-5. Run `make test`; run `make sim` when MuJoCo/rendering is available.
+5. Follow [CLAUDE.md](CLAUDE.md). Run `make lint` and `make test`; run `make sim` when MuJoCo/rendering is available.
 6. Open PR using template. Link issue. Wait for CI.
 
 ## Quality bar

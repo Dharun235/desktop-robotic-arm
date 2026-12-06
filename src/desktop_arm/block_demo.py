@@ -1,4 +1,9 @@
-"""Run a tabletop pick-and-place episode in MuJoCo."""
+"""Lightweight 4-joint arm picks an orange block and places it on a 3x3 grid cell.
+
+Fast toy model (`sim/scene.xml`, no fetched resources) for controller iteration and CI.
+Run: `python -m desktop_arm.block_demo --cell b2 --camera`. Exit code 1 when the episode
+fails its acceptance checks (both pads in contact, lifted, placed within 18 mm).
+"""
 
 import argparse
 from contextlib import nullcontext
@@ -9,12 +14,14 @@ from time import perf_counter, sleep
 import mujoco
 import numpy as np
 
-SCENE = Path(__file__).with_name("scene.xml")
+from desktop_arm.sim import REPO_ROOT, render, save_ppm
+
+SCENE = REPO_ROOT / "sim" / "scene.xml"
 CELLS = tuple(f"{row}{column}" for row in "abc" for column in "123")
 
 
-def arm_target(x, y, z, closed=False):
-    """Solve elbow-up IK and keep the wrist horizontal."""
+def arm_target(x: float, y: float, z: float, closed: bool = False) -> np.ndarray:
+    """Elbow-up IK, wrist horizontal: 6 actuator targets. Raises ValueError if unreachable."""
     upper, lower = .19, .17
     radius, height = hypot(x, y), z - .105
     elbow_cos = (radius**2 + height**2 - upper**2 - lower**2) / (2 * upper * lower)
@@ -26,8 +33,8 @@ def arm_target(x, y, z, closed=False):
     return np.array([atan2(y, x), shoulder, elbow, -shoulder - elbow, grip, grip])
 
 
-def locate_block(model, data):
-    """Project the orange mask centroid onto the known top plane."""
+def locate_block(model: mujoco.MjModel, data: mujoco.MjData) -> tuple[float, float]:
+    """World xy of the block: orange-mask centroid projected onto its known top plane."""
     camera = model.camera("overhead")
     width, height = 400, 400
     with mujoco.Renderer(model, width=width, height=height) as renderer:
@@ -44,7 +51,7 @@ def locate_block(model, data):
     )
 
 
-def pad_contact(model, data):
+def pad_contact(model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
     """Return contact-force magnitudes between block and each jaw pad."""
     block_id = model.geom("block_geom").id
     pad_ids = [model.geom("left_pad").id, model.geom("right_pad").id]
@@ -61,17 +68,12 @@ def pad_contact(model, data):
     return readings
 
 
-def save_overhead_frame(model, data, path):
-    """Render final overhead RGB frame to a portable PPM image."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    width = height = 480
-    with mujoco.Renderer(model, width=width, height=height) as renderer:
-        renderer.update_scene(data, camera="overhead")
-        rgb = renderer.render()
-    path.write_bytes(f"P6\n{width} {height}\n255\n".encode() + rgb.tobytes())
+def run_episode(cell: str, use_camera: bool, show_viewer: bool,
+                frame_path: Path | None = None) -> bool:
+    """Pick the block, place it on `cell`, print the measurements; True on pass.
 
-
-def run_episode(cell, use_camera, show_viewer, frame_path=None):
+    `use_camera` locates the block from the overhead RGB frame instead of ground truth.
+    """
     model = mujoco.MjModel.from_xml_path(str(SCENE))
     data = mujoco.MjData(model)
     dt = model.opt.timestep
@@ -122,14 +124,15 @@ def run_episode(cell, use_camera, show_viewer, frame_path=None):
     error = hypot(x - destination[0], y - destination[1])
     success = grasped and lifted and error < .018 and .014 < z < .024
     if frame_path is not None:
-        save_overhead_frame(model, data, frame_path)
+        save_ppm(frame_path, render(model, data, ("overhead",)))
     print(f"{'PASS' if success else 'FAIL'} {cell.upper()}: "
           f"grasped={grasped}, contacts={contacts.tolist()}, lifted={lifted}, "
           f"position error={error * 1000:.1f} mm, height={z * 1000:.1f} mm")
     return success
 
 
-def main():
+def main() -> int:
+    """CLI: run one episode; exit code 0 on pass."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cell", choices=CELLS, default="b2")
     parser.add_argument("--camera", action="store_true", help="Locate the block from simulated RGB")

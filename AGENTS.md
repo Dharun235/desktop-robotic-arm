@@ -24,13 +24,8 @@ Build the cheapest reliable desktop robotic arm that can pick/place game pieces 
 
 ## Repo rules
 
-- Python 3.11+; type hints on new public APIs; small modules; no notebook-only logic.
-- Every module, class, and public function gets a concise docstring stating purpose, inputs/outputs, and failure behavior where non-obvious.
-- No redundant code, duplicate constants, speculative abstractions, commented-out code, dead imports, unused variables, or unreachable branches. Delete stale code; do not preserve it “for later.”
+- Code style, docstrings, comments, layout and test practice: see `CLAUDE.md` (single source of truth).
 - Before adding a helper, search for an existing equivalent. Before adding a dependency, prove standard library or existing dependency cannot do the job.
-- Keep functions single-purpose and short enough to test. Prefer explicit data flow over hidden global state.
-- Run formatter/linter/type checks when configured. New warnings are failures; do not suppress warnings without a narrow reason and comment.
-- Use `src/` for reusable code, `tests/` for tests, `sim/` for MuJoCo assets, `ros2_ws/src/` for ROS packages, and `docs/` for decisions.
 - Do not commit secrets, cookies, camera captures, serial identifiers, or large generated artifacts.
 - Pin or upper-bound dependencies. Update `requirements.txt` only with a reason and a reproducible test.
 - Run focused tests first, then the full relevant check. Keep headless simulation available on CI.

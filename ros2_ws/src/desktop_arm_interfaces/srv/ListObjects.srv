@@ -1,0 +1,3 @@
+# Detect objects now (or return the last view while the arm is busy).
+---
+DetectedObject[] objects

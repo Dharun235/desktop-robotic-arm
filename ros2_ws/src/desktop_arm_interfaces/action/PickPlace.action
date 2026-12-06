@@ -1,0 +1,9 @@
+# Typed instruction, e.g. "put the red cube on the white plate" or "pick up the blue cylinder".
+string command
+---
+bool success
+string summary       # grounded plan, e.g. "move the red block on the white plate"
+string message       # failure reason, or the measurements behind success
+float32 error_mm     # final placement error (0 when only picking)
+---
+string stage         # detect, plan, approach, grasp, lift, carry, place, release, park

@@ -20,7 +20,7 @@ MuJoCo and hardware implement the same task-level interfaces. ROS 2 Jazzy is the
 
 ### 1 — Hardware minimum
 
-- One SO-101 follower arm, stock gripper, rigid clamp, fixed overhead camera.
+- One SO-101 follower arm, ParaFlex gripper, rigid clamp, wrist camera.
 - Manual cell command before chess integration.
 - Calibrate joint zeroes, camera plane, board corners, and gripper opening.
 
@@ -54,7 +54,7 @@ MuJoCo and hardware implement the same task-level interfaces. ROS 2 Jazzy is the
 
 ## First hardware recommendation
 
-SO-101 follower + stock gripper + fixed USB webcam + Mac M2 + rigid clamp. Avoid leader arm, depth camera, GPU SBC, and custom gripper until measured failure requires them.
+SO-101 follower + ParaFlex gripper (printed, same servo) + fixed USB webcam + Mac M2 + rigid clamp. Avoid leader arm, depth camera, GPU SBC, and other custom grippers until measured failure requires them.
 
 ## Open decisions
 
