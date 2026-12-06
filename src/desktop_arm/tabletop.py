@@ -130,15 +130,17 @@ class TabletopSim:
 
     def __init__(self, layout: tuple[SceneObject, ...] = DEFAULT_LAYOUT,
                  on_step: StepHook | None = None,
-                 on_stage: Callable[[str], None] | None = None):
+                 on_stage: Callable[[str], None] | None = None,
+                 reader: language.TaskReader | None = None):
         self.layout = layout
+        self.reader = reader  # loaded on the first command when None
         self.model, self.pan_xy = build_scene(layout)
         self.data = mujoco.MjData(self.model)
         self.arm = ArmController(self.model, self.data, SO101_JOINTS, paraflex.ACTUATOR,
                                  paraflex.SITE, paraflex.FIN_TIP_PAST_TCP, on_step)
         self.on_stage = on_stage or (lambda stage: None)
         self.held: tuple[localize.Object3D, int] | None = None  # (as seen, body id)
-        self.last_ref: language.Ref | None = None
+        self.last_object: str | None = None  # label of the last object, for "it"
         self.seen: list[localize.Object3D] = []  # objects the last plan used
         self.arm.place_at(SO101_PARK, paraflex.servo_angle(paraflex.MAX_GAP))
         self.arm.settle(300)
@@ -162,23 +164,21 @@ class TabletopSim:
         """Side observer view and wrist camera view side by side."""
         return render(self.model, self.data, ("side", "wrist_cam"), 360, 360)
 
-    def plan(self, text: str, llm: str | None = None) -> grounding.Goal:
+    def plan(self, text: str) -> grounding.Goal:
         """Stages 1-5: ground `text` in the current view. Raises ValueError if it cannot."""
+        self.on_stage("read")
+        if self.reader is None:
+            self.reader = language.TaskReader()
+        task = self.reader.read(text, self.last_object)
         self.on_stage("detect")
         # While holding, the survey pose would need the gripper closed on air: reuse the
         # pre-grasp view.
         seen = self.look() if self.held is None else self.seen
-        try:
-            task = language.parse(text, self.last_ref)
-        except ValueError:
-            if llm is None:
-                raise
-            task = language.parse_with_llm(text, [o.label for o in seen], llm)
         goal = grounding.resolve(task, seen, planning.MAX_OBJECT_WIDTH)
         self.seen = seen
         if self.held is not None and goal.obj is not self.held[0]:
             raise ValueError(f"I am holding the {self.held[0].label}; put it down first")
-        self.last_ref = language.Ref(goal.obj.color, goal.obj.kind)
+        self.last_object = goal.obj.label
         return goal
 
     def execute(self, goal: grounding.Goal) -> CommandResult:
@@ -255,7 +255,7 @@ class TabletopSim:
                              upright and resting, shift, sensed=sensed,
                              notes=() if sensed else ("not seen at the goal after placing",))
 
-    def command(self, text: str, llm: str | None = None) -> CommandResult:
+    def command(self, text: str) -> CommandResult:
         """Closed loop: look, plan, act, check; on a sensed problem recover and try again.
 
         Up to MAX_ATTEMPTS attempts, each from a fresh camera look. Refusals (ValueError from
@@ -263,7 +263,7 @@ class TabletopSim:
         """
         notes: list[str] = []
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            result = self.execute(self.plan(text, llm))
+            result = self.execute(self.plan(text))
             notes += [f"attempt {attempt}: {note}" for note in result.notes]
             if result.sensed:
                 break
@@ -340,7 +340,6 @@ def main() -> int:
     """CLI: run commands from arguments, or an interactive prompt when none are given."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("commands", nargs="*", help='e.g. "put the red cube on the white plate"')
-    parser.add_argument("--llm", help="Ollama model for free-form phrasing, e.g. qwen2.5:1.5b")
     parser.add_argument("--viewer", action="store_true", help="watch live (needs mjpython)")
     parser.add_argument("--save-frames", type=Path, help="directory for a frame per command")
     parser.add_argument("--record", type=Path, help="write an MP4 with captions, e.g. demo.mp4")
@@ -377,7 +376,7 @@ def main() -> int:
             recorder.caption(f"> {text}")
             recorder.hold(1.5)
         try:
-            result = sim.command(text, args.llm)
+            result = sim.command(text)
         except ValueError as error:
             print(f"cannot: {error}")
             if recorder:

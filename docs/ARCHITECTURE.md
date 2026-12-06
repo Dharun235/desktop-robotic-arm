@@ -29,7 +29,7 @@ without touching the others. No end-to-end VLA: every step stays inspectable and
 
 | # | Stage | Input → output | Today (`src/desktop_arm/`) | Next upgrade |
 | --- | --- | --- | --- | --- |
-| 1 | Language | text → `Task` | `language.parse` (rules), `parse_with_llm` (Ollama) | Qwen3-4B tool calling with JSON-schema output, only when the rules fail |
+| 1 | Language | text → `Task` (object words, relation, target words) | `language.TaskReader` (GLiNER2-large field extraction, CPU, ~230 ms) | fine-tune GLiNER2 (LoRA) on logged commands if misses show up |
 | 2 | Perception | RGB → `Detection2D[]` | `perception.detect` (HSV colour classes + connected components) | open-vocabulary detector (Florence-2 / YOLOE / OWLv2) + box-prompted MobileSAM masks |
 | 3 | Depth / 3D | pixels + depth → `Object3D` | `localize.localize` (top-face pixels, MuJoCo depth) | same maths on a real depth camera; monocular depth (Depth Anything V2) only as a fallback, scale fixed by the table plane |
 | 4 | TF | camera frame → world frame | `frames.Camera` (`back_project`, `to_world`; pose from `sim.capture_rgbd`) | wrist camera pose from FK + hand-eye calibration (ArUco on the table); `tf2` in ROS |
@@ -49,7 +49,7 @@ Rules:
 
 | Type | Module | Fields |
 | --- | --- | --- |
-| `Task`, `Ref` | `language` | action (`pick` / `place`), object `Ref` (colour, kind), relation (`on`, `left`, …), target `Ref` |
+| `Task` | `language` | action (`pick` / `place`), object words, relation (`on`, `left`, …), target words |
 | `Detection2D` | `perception` | label, pixels (N×2 row, col) |
 | `Camera` | `frames` | field of view, image size, pose (position, rotation) |
 | `Object3D` | `localize` | colour, kind, x, y, top, base, width, yaw (world m / rad) |
@@ -101,7 +101,7 @@ Each step must keep the 7 scripted tabletop commands passing (`tests/test_tablet
    hover; the nudged object is now corrected before the grasp (attempt 1). The `side` camera
    in the sim is an observer view for videos, never an input.
 3. Stage 2: open-vocabulary detector behind the same `Detection2D` output; HSV stays as the test baseline.
-4. Stage 1: local LLM fallback with tool calling and a schema.
+4. Done: stage 1 is a small extraction model (GLiNER2), no grammar rules.
 5. Stage 4: calibration-based transforms (needed before the real arm).
 6. Stage 5: VLM pointing for relational phrases.
 7. Stages 6–7: MoveIt 2 + ros2_control for the real arm, with the safety gate.

@@ -9,8 +9,8 @@ Interfaces (all names relative to the node namespace):
 - topic `wrist/image_raw` (sensor_msgs/Image, rgb8): wrist camera, the robot's only camera.
 
 Parameters: `realtime` (pace physics to the wall clock, default true), `joint_state_hz`
-(default 25), `image_hz` (default 2), `llm` (Ollama model for free-form phrasing, default
-"" = rule-based parser only).
+(default 25), `image_hz` (default 2). The language model (`desktop_arm.language`) loads
+when the node starts.
 """
 
 import threading
@@ -29,6 +29,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image, JointState
 
 from desktop_arm import paraflex
+from desktop_arm.language import TaskReader
 from desktop_arm.localize import Object3D
 from desktop_arm.sim import SO101_JOINTS
 from desktop_arm.tabletop import TabletopSim
@@ -49,11 +50,10 @@ class SimNode(Node):
         self.realtime = self.declare_parameter("realtime", True).value
         self.joint_period = 1.0 / self.declare_parameter("joint_state_hz", 25.0).value
         self.image_period = 1.0 / self.declare_parameter("image_hz", 2.0).value
-        self.llm = self.declare_parameter("llm", "").value or None
         self.joint_pub = self.create_publisher(JointState, "joint_states", 10)
         self.image_pub = self.create_publisher(Image, "wrist/image_raw", 2)
         self.lock = threading.Lock()  # held while a goal steps the simulation
-        self.sim = TabletopSim()
+        self.sim = TabletopSim(reader=TaskReader())
         self.renderer = mujoco.Renderer(self.sim.model, 240, 320)
         jaw = _gripper_joint(self.sim.model)
         self.joint_names = [*SO101_JOINTS, jaw]
@@ -86,7 +86,7 @@ class SimNode(Node):
             self.sim.on_stage = stage
             self._wall_start, self._sim_start = monotonic(), self.sim.data.time
             try:
-                outcome = self.sim.command(command, self.llm)
+                outcome = self.sim.command(command)
             except (ValueError, OSError) as error:
                 result.message = str(error)
                 self.get_logger().warning(f"cannot {command!r}: {error}")

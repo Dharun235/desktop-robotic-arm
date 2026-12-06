@@ -7,7 +7,7 @@ name = "desktop-arm"
 version = "0.1.0"
 description = "MuJoCo simulation, planning and perception for a low-cost SO-101 desktop arm"
 requires-python = ">=3.11"
-dependencies = ["mujoco>=3.3,<4", "numpy>=1.26,<3"]
+dependencies = ["mujoco>=3.3,<4", "numpy>=1.26,<3", "gliner2>=2.2,<3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Operate the ROS 2 (Jazzy) sim from the Mac with plain Docker on Colima. Usage:
 #   scripts/ros up                 start Colima, build the image, start the container, colcon build
-#   scripts/ros sim [args]         run the sim node (e.g. realtime:=false llm:=qwen2.5:1.5b)
+#   scripts/ros sim [args]         run the sim node (e.g. realtime:=false)
 #   scripts/ros say "put the red cube on the white plate"
 #   scripts/ros objects            list what the camera sees
 #   scripts/ros shell              bash inside the container (ROS sourced)

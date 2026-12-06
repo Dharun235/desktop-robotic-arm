@@ -37,10 +37,16 @@ SmolVLA, Wall-X beat ACT, but execution instability dominates failures on the SO
 `desktop_arm.tabletop` runs option 1 end to end with zero demonstrations. Each step is its
 own module (stages in `docs/ARCHITECTURE.md`):
 
-1. **Understand** (`language.py`): deterministic parser for pick/place verbs, 7 colours,
-   object nouns (cube/block/box, cylinder/can, plate/tray/mat) and relations (on, left of,
-   right of, in front of, behind, next to, "to the left"), plus "it" for the last object.
-   Optional `--llm qwen2.5:1.5b` fills the same schema via Ollama when the parser fails.
+1. **Understand** (`language.py`): a small extraction model (GLiNER2-large, 0.49 B
+   params, Apache-2.0, CPU) fills three fields, each described in one line: the object to
+   move, the reference object, and the relation (on, left, right, front, behind, beside,
+   or none = pick and hold). It copies the user's own words, so any object name and
+   phrasing work ("could you hand me the coffee mug", "drop it into the white tray"); "it"
+   becomes the last object. Measured on 65 labelled instructions (25 held out): 62/65 fully
+   right, median 230 ms. Compared: GLiNER2-base 60/65 at 67 ms but drops colour words;
+   Qwen3-0.6B with a JSON prompt 50/65 at 630 ms; Qwen2.5-0.5B 23/40 at 400 ms.
+   Grounding then matches the words to what the detector reports (today colour + shape,
+   so "banana" is refused as unseen).
 2. **See** (`perception.py`): the wrist camera is the only camera. The arm moves to a
    survey pose (camera 0.33 m above the table, looking down, gripper closed so the fins stay
    out of view) and takes an RGB-D frame at three shoulder-pan angles (0, ±0.45 rad; one

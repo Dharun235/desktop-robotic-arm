@@ -10,7 +10,7 @@ the ROS packages only translate between it and topics, services and actions.
  scripts/ros say "..."  ──►  say (action client) ──► /pick_place ──► sim_node
                                                                      │  TabletopSim
  scripts/ros objects   ──►  say --list ──────────► /list_objects ──►│  camera → detect →
-                                                                     │  parse → resolve →
+                                                                     │  read → resolve →
  ros2 topic echo ...   ◄──  /joint_states, /wrist/image_raw     ◄────┘  IK → motion → check
 ```
 
@@ -25,14 +25,14 @@ the ROS packages only translate between it and topics, services and actions.
 
 | Name | Type | Notes |
 | --- | --- | --- |
-| `/pick_place` | action `desktop_arm_interfaces/action/PickPlace` | goal: `command` (typed text); feedback: `stage` (detect, plan, approach, align, grasp, lift, carry, place, release, park, check, recover); result: `success`, `summary`, `message` (incl. attempts and sensed problems), `error_mm`. One goal at a time; others are rejected. |
+| `/pick_place` | action `desktop_arm_interfaces/action/PickPlace` | goal: `command` (typed text); feedback: `stage` (read, detect, plan, approach, align, grasp, lift, carry, place, release, park, check, recover); result: `success`, `summary`, `message` (incl. attempts and sensed problems), `error_mm`. One goal at a time; others are rejected. |
 | `/list_objects` | service `desktop_arm_interfaces/srv/ListObjects` | colour, kind, top-centre point, width, height, yaw of each detected object; moves the arm to the survey pose to look (last view while busy or holding) |
 | `/joint_states` | `sensor_msgs/JointState` | 5 arm joints (rad) + `paraflex_left_jaw` slide (m); 25 Hz sim time while moving, 25 Hz wall clock while idle |
 | `/wrist/image_raw` | `sensor_msgs/Image` (rgb8, 320x240) | wrist camera, the only camera; 2 Hz sim time while moving, and after each goal |
 
 Parameters of `sim_node`: `realtime` (default `true`: physics paced to the wall clock so
 topics look like a real arm; `false` runs as fast as possible), `joint_state_hz`,
-`image_hz`, `llm` (Ollama model name for free-form phrasing; empty = rule-based parser).
+`image_hz`.
 World frame: arm base on a 100 mm riser, facing +x, z up.
 
 ## Run
@@ -59,19 +59,11 @@ ros2 service call /list_objects desktop_arm_interfaces/srv/ListObjects
 Mac (no Compose plugin). `make fetch-resources` must have been run on the Mac first: the
 repo, including `resources/`, is mounted at `/workspace`.
 
-## Free-form phrasing with a local LLM (optional)
+## Language model
 
-The rule-based parser handles "put/move/stack X on/left of/... Y" and "pick up X". For
-other phrasing, run Ollama on the Mac and pass a model:
-
-```sh
-ollama pull qwen2.5:1.5b
-OLLAMA_HOST=0.0.0.0 ollama serve          # listen beyond localhost so the VM can reach it
-scripts/ros sim llm:=qwen2.5:1.5b
-```
-
-The container reaches the Mac at `host.lima.internal` (`OLLAMA_URL`). The LLM only fills
-the same `Task` schema; the result is still checked against what the camera sees.
+The node loads the stage 1 model (GLiNER2-large, `desktop_arm.language`) at start-up: about
+16 s and 2 GB RAM, CPU only, no server. Any phrasing works; the extracted words are still
+checked against what the camera sees.
 
 ## Real arm (next)
 
