@@ -2,8 +2,8 @@
 
 Three sensors, no simulator ground truth:
 - the wrist camera, at the hover pose, says where the target really is before the gripper
-  closes (`find_target`); its oblique view gets shape wrong, so only colour, height and
-  position are trusted.
+  closes (`find_target`); its oblique close view gets the footprint wrong, so only the
+  label (same detector prompt) and position are trusted.
 - gripper servo load (STS3215 "present load"; MuJoCo actuator force in sim) says whether
   something is between the jaws. Jaw position does not: the compliant fins wrap the object
   and the rack closes almost fully either way.
@@ -25,7 +25,6 @@ HOLD_LOAD = 0.05
 DROP_STEPS = 50  # load must stay low this many physics steps (0.1 s) to count as a drop
 ALIGN_TOLERANCE = 0.003  # m; a larger wrist-camera offset re-plans the grasp
 SEARCH_RADIUS = 0.06  # m around the expected position to look for the target
-PLACE_TOLERANCE = 0.012  # m between seen object and goal for a sensed success
 HEIGHT_TOLERANCE = 0.006  # m between seen top and the expected top
 
 
@@ -56,28 +55,22 @@ def drop_watch(load: Callable[[], float]) -> Callable[[], None]:
 
 
 def find_placed(goal: Goal, seen: list[Object3D]) -> Object3D | None:
-    """The seen object matching `goal.obj` that rests at the goal, or None.
+    """The seen object with `goal.obj`'s label resting at the goal, or None.
 
-    Matches colour and kind, position within PLACE_TOLERANCE of `goal.place_xy` and top
-    within HEIGHT_TOLERANCE of support top + object height.
+    Position within `goal.tolerance` of `goal.place_xy`; top between the object's own height
+    (it may sink into a dish) and support top + height, each within HEIGHT_TOLERANCE.
     """
-    expected_top = goal.support_top + goal.obj.height
+    low = goal.obj.height - HEIGHT_TOLERANCE
+    high = goal.support_top + goal.obj.height + HEIGHT_TOLERANCE
     for obj in seen:
-        if (obj.color, obj.kind) != (goal.obj.color, goal.obj.kind):
-            continue
-        if np.hypot(obj.x - goal.place_xy[0], obj.y - goal.place_xy[1]) < PLACE_TOLERANCE \
-                and abs(obj.top - expected_top) < HEIGHT_TOLERANCE:
+        if obj.label == goal.obj.label and low < obj.top < high and \
+                np.hypot(obj.x - goal.place_xy[0], obj.y - goal.place_xy[1]) < goal.tolerance:
             return obj
     return None
 
 
 def find_target(target: Object3D, seen: list[Object3D]) -> Object3D | None:
-    """The seen object nearest `target` with its colour and top height, or None.
-
-    Only objects within SEARCH_RADIUS and with a top within HEIGHT_TOLERANCE count, so the
-    gripper's own fins and other objects of the same colour are ignored.
-    """
-    near = [o for o in seen if o.color == target.color
-            and abs(o.top - target.top) < HEIGHT_TOLERANCE
+    """The seen object with `target`'s label nearest it within SEARCH_RADIUS, or None."""
+    near = [o for o in seen if o.label == target.label
             and np.hypot(o.x - target.x, o.y - target.y) < SEARCH_RADIUS]
     return min(near, key=lambda o: np.hypot(o.x - target.x, o.y - target.y), default=None)

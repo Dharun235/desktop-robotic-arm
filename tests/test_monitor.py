@@ -4,8 +4,12 @@ from desktop_arm import monitor
 from desktop_arm.grounding import Goal
 from desktop_arm.localize import Object3D
 
-RED = Object3D("red", "block", 0.20, -0.07, 0.03, 0.03, 0.0, 500)
-GOAL = Goal(RED, (0.24, 0.15), 0.003, "move the red block on the white plate")
+LION = Object3D("lion", "tiger", "object", 0.20, -0.07, 0.04, 0.02, 0.05, 0.0, 500)
+GOAL = Goal(LION, (0.24, 0.15), 0.014, "move the lion on the saucer", 0.015)
+
+
+def lion(x, y, top, label="lion"):
+    return Object3D(label, "tiger", "object", x, y, top, 0.02, 0.05, 0.0, 500)
 
 
 class MonitorTests(unittest.TestCase):
@@ -24,12 +28,16 @@ class MonitorTests(unittest.TestCase):
                 check()
 
     def test_find_placed(self):
-        on_plate = Object3D("red", "block", 0.245, 0.152, 0.033, 0.03, 0.0, 500, base=0.003)
-        self.assertIs(monitor.find_placed(GOAL, [on_plate]), on_plate)
-        missed = Object3D("red", "block", 0.27, 0.15, 0.033, 0.03, 0.0, 500)
-        self.assertIsNone(monitor.find_placed(GOAL, [missed]))
-        tipped = Object3D("red", "block", 0.24, 0.15, 0.018, 0.04, 0.0, 500)
-        self.assertIsNone(monitor.find_placed(GOAL, [tipped]))
+        in_dish = lion(0.25, 0.16, 0.045)  # sank below the rim, 14 mm off centre
+        self.assertIs(monitor.find_placed(GOAL, [in_dish]), in_dish)
+        self.assertIsNone(monitor.find_placed(GOAL, [lion(0.27, 0.15, 0.045)]))  # too far
+        self.assertIsNone(monitor.find_placed(GOAL, [lion(0.24, 0.15, 0.02)]))  # fell over
+        self.assertIsNone(monitor.find_placed(GOAL, [lion(0.24, 0.15, 0.045, "bus")]))
+
+    def test_find_target_nearest_with_label(self):
+        near, far = lion(0.205, -0.07, 0.04), lion(0.21, -0.06, 0.04)
+        self.assertIs(monitor.find_target(LION, [far, near]), near)
+        self.assertIsNone(monitor.find_target(LION, [lion(0.30, -0.07, 0.04)]))
 
 
 if __name__ == "__main__":

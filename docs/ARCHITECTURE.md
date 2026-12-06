@@ -1,7 +1,7 @@
 # System architecture: modular language → motion pipeline
 
 A typed command goes through separate stages. Each stage has one job, a typed output, and its
-own test. You can swap any stage (rules → LLM, HSV → open-vocabulary detector, DLS IK → MoveIt)
+own test. You can swap any stage (extraction model, detector, DLS IK → MoveIt)
 without touching the others. No end-to-end VLA: every step stays inspectable and testable
 (why: `reports/ROS 2 language to motion options.md`).
 
@@ -30,10 +30,10 @@ without touching the others. No end-to-end VLA: every step stays inspectable and
 | # | Stage | Input → output | Today (`src/desktop_arm/`) | Next upgrade |
 | --- | --- | --- | --- | --- |
 | 1 | Language | text → `Task` (object words, relation, target words) | `language.TaskReader` (GLiNER2-large field extraction, CPU, ~230 ms) | fine-tune GLiNER2 (LoRA) on logged commands if misses show up |
-| 2 | Perception | RGB → `Detection2D[]` | `perception.detect` (HSV colour classes + connected components) | open-vocabulary detector (Florence-2 / YOLOE / OWLv2) + box-prompted MobileSAM masks |
-| 3 | Depth / 3D | pixels + depth → `Object3D` | `localize.localize` (top-face pixels, MuJoCo depth) | same maths on a real depth camera; monocular depth (Depth Anything V2) only as a fallback, scale fixed by the table plane |
+| 2 | Perception | RGB + words → `Detection2D` | `perception.find`: YOLOE-26m text prompts (the user's words, then YOLOE-vocabulary labels ordered by GLiNER2), each hit checked by SigLIP2-base-384 on its cut-out; progress per prompt | confirm close-up at hover; fine-tune the check on logged crops |
+| 3 | Depth / 3D | mask + depth → `Object3D` | `localize.localize` (mask points above the table: position, top, principal-axis footprint; flat by median height) and `localize.obstacles` (unnamed blobs) | same maths on a real depth camera; monocular depth (Depth Anything V2) only as a fallback, scale fixed by the table plane |
 | 4 | TF | camera frame → world frame | `frames.Camera` (`back_project`, `to_world`; pose from `sim.capture_rgbd`) | wrist camera pose from FK + hand-eye calibration (ArUco on the table); `tf2` in ROS |
-| 5 | Grounding | `Task` + `Object3D[]` → `Goal` | `grounding.resolve` | VLM pointing (Molmo / Qwen-VL) only for phrases the rules can't resolve, e.g. "left of the plate" |
+| 5 | Grounding | `Task` + found objects → `Goal` | `grounding.resolve` (flat, too wide, no room, narrower support) | VLM pointing (Molmo / Qwen-VL) only for phrases the rules can't resolve, e.g. "left of the plate" |
 | 6 | Motion planning | `Goal` → `Waypoint[]` | `planning.plan` (grasp axes, carry height, IK via `sim.ArmController.solve`, `ik.self_collides`) | keep DLS IK as the reference; add MoveIt 2 (KDL `position_only_ik`, MTC stages) when the real arm and obstacles arrive |
 | 7 | Control | `Waypoint[]` → actuator commands | `sim.ArmController.move` (smoothstep in joint space) | ros2_control + `feetech_ros2_driver` on the real arm; safety gate below |
 | 8 | Verify | gripper load + wrist camera → retry / done | `monitor` (wrist-camera alignment at hover, load after lifting, drop watch while carrying, survey re-look after placing) drives `TabletopSim.command` retries; MuJoCo ground truth only scores | STS3215 present-load register on the real arm |
@@ -50,10 +50,10 @@ Rules:
 | Type | Module | Fields |
 | --- | --- | --- |
 | `Task` | `language` | action (`pick` / `place`), object words, relation (`on`, `left`, …), target words |
-| `Detection2D` | `perception` | label, pixels (N×2 row, col) |
+| `Detection2D` | `perception` | label (user's words), pixels (N×2 row, col), score, prompt that matched |
 | `Camera` | `frames` | field of view, image size, pose (position, rotation) |
-| `Object3D` | `localize` | colour, kind, x, y, top, base, width, yaw (world m / rad) |
-| `Goal` | `grounding` | object, place xy (world), support top height, summary text |
+| `Object3D` | `localize` | label, prompt, kind (`object` / `flat`), x, y, top, base, width, length, yaw (world m / rad) |
+| `Goal` | `grounding` | object, place xy (world), support top height, summary text, placement tolerance |
 | `Waypoint` | `planning` | stage name, joint angles, gripper command, duration |
 | `CommandResult` | `tabletop` | success, grasped, lifted, placement error (mm), upright, others moved (mm) |
 
@@ -100,7 +100,8 @@ Each step must keep the 7 scripted tabletop commands passing (`tests/test_tablet
    Then: wrist camera only. The arm looks from a survey pose and checks the target again at
    hover; the nudged object is now corrected before the grasp (attempt 1). The `side` camera
    in the sim is an observer view for videos, never an input.
-3. Stage 2: open-vocabulary detector behind the same `Detection2D` output; HSV stays as the test baseline.
+3. Done: stage 2 is an open-vocabulary detector (YOLOE) with a SigLIP2 check; scanned toys and
+   dishes (Google Scanned Objects) replace the coloured primitives.
 4. Done: stage 1 is a small extraction model (GLiNER2), no grammar rules.
 5. Stage 4: calibration-based transforms (needed before the real arm).
 6. Stage 5: VLM pointing for relational phrases.

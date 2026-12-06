@@ -26,7 +26,7 @@ the ROS packages only translate between it and topics, services and actions.
 | Name | Type | Notes |
 | --- | --- | --- |
 | `/pick_place` | action `desktop_arm_interfaces/action/PickPlace` | goal: `command` (typed text); feedback: `stage` (read, detect, plan, approach, align, grasp, lift, carry, place, release, park, check, recover); result: `success`, `summary`, `message` (incl. attempts and sensed problems), `error_mm`. One goal at a time; others are rejected. |
-| `/list_objects` | service `desktop_arm_interfaces/srv/ListObjects` | colour, kind, top-centre point, width, height, yaw of each detected object; moves the arm to the survey pose to look (last view while busy or holding) |
+| `/list_objects` | service `desktop_arm_interfaces/srv/ListObjects` | label ("object" when unnamed), kind, top-centre point, width, length, height, yaw of each object on the table; moves the arm to the survey pose to look (last view while busy or holding) |
 | `/joint_states` | `sensor_msgs/JointState` | 5 arm joints (rad) + `paraflex_left_jaw` slide (m); 25 Hz sim time while moving, 25 Hz wall clock while idle |
 | `/wrist/image_raw` | `sensor_msgs/Image` (rgb8, 320x240) | wrist camera, the only camera; 2 Hz sim time while moving, and after each goal |
 
@@ -40,8 +40,8 @@ World frame: arm base on a 100 mm riser, facing +x, z up.
 ```sh
 scripts/ros up            # once per boot: Colima, image build, container, colcon build
 scripts/ros sim           # terminal 1 (Ctrl-C stops)
-scripts/ros say "put the red cube on the white plate"     # terminal 2
-scripts/ros say "stack the blue cube on top of the red cube"
+scripts/ros say "put the toy lion on the orange saucer"   # terminal 2
+scripts/ros say "put the little plumber figure on the terracotta saucer"
 scripts/ros objects
 scripts/ros shell         # then e.g. ros2 topic echo /joint_states --once
 scripts/ros down
@@ -51,7 +51,7 @@ Plain `ros2` works too, from `scripts/ros shell`:
 
 ```sh
 ros2 action send_goal --feedback /pick_place desktop_arm_interfaces/action/PickPlace \
-  "{command: 'pick up the yellow cylinder'}"
+  "{command: 'pick up the toy lion'}"
 ros2 service call /list_objects desktop_arm_interfaces/srv/ListObjects
 ```
 

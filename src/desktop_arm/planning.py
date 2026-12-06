@@ -1,9 +1,10 @@
 """Stage 6 (motion planning): turn a grounded `Goal` into joint waypoints for the ParaFlex arm.
 
-Grasp choice (jaw axis along a block face, opening = width + clearance, grip height from the
-gripper geometry), a carry height that clears every object near the path, and IK for each
-pose with self-collision rejection. Each pose is solved nearest the previous one so joints
-never jump. Raises ValueError, with the unreachable point, before anything moves.
+Grasp choice (jaws close across the object's narrow side, or either side when both fit;
+opening = side + clearance; grip height from the gripper geometry), a carry height that
+clears every object near the path, and IK for each pose with self-collision rejection. Each
+pose is solved nearest the previous one so joints never jump. Raises ValueError, with the
+unreachable point, before anything moves.
 """
 
 from dataclasses import dataclass
@@ -45,28 +46,33 @@ def plan(goal: Goal, seen: list[Object3D], arm: ArmController, pan_xy: np.ndarra
     report the reach of an unreachable point.
     """
     obj = goal.obj
-    opened = paraflex.servo_angle(min(GRIPPER.max_gap, obj.width + JAW_CLEARANCE))
     closed = paraflex.SERVO_MIN
     grip_above_base = grip_height(GRIPPER, obj.height)
     # Carry over everything near the path; a held object may later go anywhere.
-    swept = max(obj.width, GRIPPER.max_gap)
+    swept = max(obj.size, GRIPPER.max_gap)
     tallest = max((o.top for o in seen if o is not obj and (
         goal.place_xy is None or _near_path(o, (obj.x, obj.y), goal.place_xy, swept))),
         default=0.0)
     carry_z = max(tallest, goal.support_top) + CARRY_MARGIN + grip_above_base
-    if obj.kind == "block":
-        face = np.array([cos(obj.yaw), sin(obj.yaw), 0.0])
-        axes = (face, np.array([-face[1], face[0], 0.0]), -face)
-    else:
-        axes = (np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([-1.0, 0, 0]))
+    narrow = np.array([cos(obj.yaw), sin(obj.yaw), 0.0])
+    axes = (narrow, -narrow)
+    span = obj.width
+    if obj.length + JAW_CLEARANCE <= GRIPPER.max_gap:  # either side fits between the jaws
+        axes += (np.array([-narrow[1], narrow[0], 0.0]), np.array([narrow[1], -narrow[0], 0.0]))
+        span = obj.length
+    opened = paraflex.servo_angle(min(GRIPPER.max_gap, span + JAW_CLEARANCE))
 
     def collides(joints: np.ndarray) -> bool:
         return self_collides(arm.model, joints, SO101_JOINTS, "base", ("fin_tip",))
 
     def pose(xy, z: float, reference: np.ndarray) -> np.ndarray:
+        target = np.array([xy[0], xy[1], z])
         try:
-            return arm.solve(np.array([xy[0], xy[1], z]), lambda tilt: axes, TILTS, reference,
-                             reject=collides)
+            return arm.solve(target, lambda tilt: axes, TILTS, reference, reject=collides)
+        except ValueError:
+            pass  # IK can stall from an awkward start (seen after a wrist-camera re-plan)
+        try:
+            return arm.solve(target, lambda tilt: axes, TILTS, SO101_PARK, reject=collides)
         except ValueError as error:
             reach = np.hypot(xy[0] - pan_xy[0], xy[1] - pan_xy[1])
             raise ValueError(f"cannot reach ({xy[0]:.3f}, {xy[1]:.3f}) at {z * 1000:.0f} mm "

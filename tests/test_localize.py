@@ -2,30 +2,27 @@ import unittest
 
 import numpy as np
 
-from desktop_arm import localize, perception
+from desktop_arm import localize
 from desktop_arm.frames import Camera
+from desktop_arm.perception import Detection2D
 
 CAMERA = Camera(50.0, 200, 200, np.array([0.0, 0.0, 0.5]), np.eye(3))  # looks straight down
-GREY = (90, 92, 95)
 
 
 def scene(objects):
-    """Synthetic overhead RGB-D: objects are (colour rgb, top m, mask fn(row, col))."""
+    """Synthetic overhead depth: objects are (top m, mask fn(row, col)); returns depth, masks."""
     rows, cols = np.mgrid[:200, :200]
-    rgb = np.empty((200, 200, 3), np.uint8)
-    rgb[:] = GREY
     depth = np.full((200, 200), 0.5)
-    for color, top, mask in objects:
+    masks = []
+    for top, mask in objects:
         inside = mask(rows, cols)
-        rgb[inside] = color
         depth[inside] = 0.5 - top
-    return rgb, depth
+        masks.append(np.argwhere(inside))
+    return depth, masks
 
 
-def objects(rgb, depth, ignore=()):
-    """Stages 2-3 as `TabletopSim.look` runs them."""
-    found = perception.detect(rgb, localize.above_table(depth, CAMERA))
-    return localize.localize(found, depth, CAMERA, ignore)
+def measure(label, pixels, depth, ignore=()):
+    return localize.localize(Detection2D(label, pixels, 0.9, label), depth, CAMERA, ignore)
 
 
 class FrameTests(unittest.TestCase):
@@ -44,56 +41,64 @@ class FrameTests(unittest.TestCase):
 
 class LocalizeTests(unittest.TestCase):
     def setUp(self):
-        self.rgb, self.depth = scene([
-            ((220, 30, 25), 0.03, lambda r, c: (abs(r - 60) < 15) & (abs(c - 60) < 15)),
-            ((25, 75, 230), 0.04, lambda r, c: (r - 140) ** 2 + (c - 140) ** 2 < 14 ** 2),
-            ((240, 240, 240), 0.003, lambda r, c: (r - 60) ** 2 + (c - 150) ** 2 < 30 ** 2),
+        self.depth, (self.bar, self.dish) = scene([
+            (0.03, lambda r, c: (abs(r - 60) < 8) & (abs(c - 60) < 30)),  # 16 x 60 px bar
+            (0.01, lambda r, c: (r - 140) ** 2 + (c - 140) ** 2 < 30 ** 2),
         ])
+        self.mpp = CAMERA.metres_per_pixel(0.47)
 
-    def test_kinds_and_heights(self):
-        found = {o.color: o for o in objects(self.rgb, self.depth)}
-        self.assertEqual(found["red"].kind, "block")
-        self.assertEqual(found["blue"].kind, "cylinder")
-        self.assertEqual(found["white"].kind, "plate")
-        self.assertAlmostEqual(found["red"].top, 0.03, places=3)
+    def test_footprint_along_principal_axes(self):
+        bar = measure("toy bus", self.bar, self.depth)
+        self.assertEqual((bar.label, bar.prompt, bar.kind), ("toy bus", "toy bus", "object"))
+        self.assertAlmostEqual(bar.top, 0.03, places=3)
+        self.assertAlmostEqual(bar.width, 15 * self.mpp, delta=2 * self.mpp)
+        self.assertAlmostEqual(bar.length, 59 * self.mpp, delta=3 * self.mpp)
+        self.assertAlmostEqual(abs(np.sin(bar.yaw)), 1.0, places=2)  # closes across rows
 
     def test_positions_follow_image_axes(self):
-        found = {o.color: o for o in objects(self.rgb, self.depth)}
-        self.assertLess(found["red"].x, 0)  # left of image centre = -x
-        self.assertGreater(found["red"].y, 0)  # above image centre = +y
-        self.assertGreater(found["blue"].x, 0)
-        self.assertLess(found["blue"].y, 0)
+        bar = measure("bar", self.bar, self.depth)
+        dish = measure("dish", self.dish, self.depth)
+        self.assertLess(bar.x, 0)  # left of image centre = -x
+        self.assertGreater(bar.y, 0)  # above image centre = +y
+        self.assertGreater(dish.x, 0)
+        self.assertLess(dish.y, 0)
 
-    def test_block_on_plate_has_base(self):
-        rgb, depth = scene([
-            ((240, 240, 240), 0.003, lambda r, c: (r - 100) ** 2 + (c - 100) ** 2 < 40 ** 2),
-            ((220, 30, 25), 0.033, lambda r, c: (abs(r - 100) < 12) & (abs(c - 100) < 12)),
-        ])
-        red = next(o for o in objects(rgb, depth) if o.color == "red")
-        self.assertAlmostEqual(red.base, 0.003, places=3)
-        self.assertAlmostEqual(red.height, 0.03, places=3)
+    def test_low_object_is_flat(self):
+        self.assertEqual(measure("dish", self.dish, self.depth).kind, "flat")
 
-    def test_ignore_disc_and_high_blobs(self):
-        rgb, depth = scene([
-            ((220, 30, 25), 0.03, lambda r, c: (abs(r - 100) < 10) & (abs(c - 100) < 10)),
-            ((25, 180, 50), 0.2, lambda r, c: (abs(r - 30) < 10) & (abs(c - 30) < 10)),
+    def test_dish_with_toy_in_it_stays_flat(self):
+        depth, (dish, toy) = scene([
+            (0.01, lambda r, c: (r - 100) ** 2 + (c - 100) ** 2 < 40 ** 2),
+            (0.04, lambda r, c: (abs(r - 100) < 8) & (abs(c - 100) < 8)),
         ])
-        self.assertEqual(objects(rgb, depth, [(0.0, 0.0, 0.05)]), [])
+        found = measure("saucer", dish, depth)
+        self.assertEqual(found.kind, "flat")
+        self.assertAlmostEqual(found.top, 0.01, places=3)
 
-    def test_blob_cut_off_by_image_edge_dropped(self):
-        rgb, depth = scene([
-            ((220, 30, 25), 0.03, lambda r, c: (abs(r - 100) < 10) & (c < 12)),
+    def test_obstacles_exclude_named_masks(self):
+        found = localize.obstacles(self.depth, CAMERA, [self.bar])
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].label, localize.OBSTACLE)
+        self.assertGreater(found[0].x, 0)
+
+    def test_ignore_disc_high_blob_and_image_edge(self):
+        depth, (centre, high, edge) = scene([
+            (0.03, lambda r, c: (abs(r - 100) < 10) & (abs(c - 100) < 10)),
+            (0.2, lambda r, c: (abs(r - 30) < 10) & (abs(c - 30) < 10)),
+            (0.03, lambda r, c: (abs(r - 160) < 10) & (c < 12)),
         ])
-        self.assertEqual(objects(rgb, depth), [])
+        self.assertIsNone(measure("a", centre, depth, [(0.0, 0.0, 0.05)]))
+        self.assertIsNone(measure("b", high, depth))
+        self.assertIsNone(measure("c", edge, depth))
 
 
 class MergeViewsTests(unittest.TestCase):
-    def test_same_object_in_two_views_kept_once_with_larger_face(self):
-        def red(x, pixels):
-            return localize.Object3D("red", "block", x, 0.0, 0.03, 0.03, 0.0, pixels)
+    def test_same_object_in_two_views_kept_once_with_more_pixels(self):
+        def lion(x, pixels):
+            return localize.Object3D("lion", "tiger", "object", x, 0.0, 0.04, 0.02, 0.05, 0.0,
+                                     pixels)
 
-        left, right = [red(0.200, 300)], [red(0.205, 500), red(0.30, 400)]
-        merged = localize.merge_views([left, right])
+        merged = localize.merge_views([[lion(0.200, 300)], [lion(0.205, 500), lion(0.30, 400)]])
         self.assertEqual([(o.x, o.pixels) for o in merged], [(0.205, 500), (0.30, 400)])
 
 

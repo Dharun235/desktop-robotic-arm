@@ -50,3 +50,19 @@ for mesh in base_link link1_1 link2_1 link3_1 link4_1 link5_1 clamp_1 clamp_2; d
   curl --fail --location --silent --show-error "$rb_base/meshes/collision/$mesh.stl" -o "$rb_dir/meshes/$mesh.stl"
 done
 printf 'Downloaded Robonine gripper model (commit %s) to %s\n' "$rb_commit" "$rb_dir"
+
+# Google Scanned Objects as MuJoCo models (kevinzakka/mujoco_scanned_objects, MIT; the scans
+# are CC-BY 4.0, Google). Sparse checkout of the tabletop toys and dishes, pinned.
+so_commit="6ff8d275cebfd5b47e49685e3cfbe64b20e49a3c"
+so_dir="$repo_root/resources/scanned_objects"
+so_models=(SCHOOL_BUS Nintendo_Mario_Action_Figure Schleich_Lion_Action_Figure
+  Android_Figure_Orange Cole_Hardware_Saucer_Glazed_6 Ecoforms_Plant_Saucer_S14MOCHA)
+if [ ! -d "$so_dir/.git" ]; then
+  git clone --quiet --filter=blob:none --no-checkout \
+    https://github.com/kevinzakka/mujoco_scanned_objects.git "$so_dir"
+fi
+git -C "$so_dir" sparse-checkout set --no-cone LICENSE README.md \
+  $(printf 'models/%s/ ' "${so_models[@]}")
+git -C "$so_dir" checkout --quiet "$so_commit"
+printf 'Downloaded scanned objects (commit %s) to %s\n' "$so_commit" "$so_dir"
+printf 'Detector weights (YOLOE, AGPL-3.0) and models (GLiNER2, SigLIP2) download on first use.\n'

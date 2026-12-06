@@ -43,6 +43,10 @@ SHORTLIST = 30  # vocabulary names given to the language model: 30 took 0.23 s, 
 NEAR_SIMILARITY = 0.8  # encoder cosine; below it names were unrelated ("mario" -> "mr" 0.75)
 SURE_RANK = 0.5  # language-model confidence that keeps a label the encoder ranked lower
 MAX_TRIES = 6  # prompts tried before giving up and asking the user
+# A second object whose best check reaches this fraction of the best object's is a look-alike
+# (ask which). Measured: "brown saucer" on two saucers 0.89 / 0.95 = 0.94; "orange saucer" on
+# an orange figure vs the saucer 0.46 / 0.92 = 0.50.
+LOOK_ALIKE = 0.6
 CHECK_MODEL = "google/siglip2-base-patch16-384"  # Apache-2.0, 375M parameters
 CHECK_TEXT = "a photo of a {}, a small toy seen from above."  # beat plain "a photo of a {}"
 MIN_MATCH = 0.03  # SigLIP2 sigmoid score; the 3 wrong picks scored <= 0.024, see above
@@ -115,11 +119,12 @@ class Detector:
         self.vocabulary: tuple[list[str], np.ndarray] | None = None  # loaded on first use
 
     def detect(self, rgb: np.ndarray, names: list[str], hidden: np.ndarray | None = None,
-               label: str | None = None) -> list[Detection2D]:
-        """Best detection (mask) per name scoring at least MIN_SCORE, one object per name.
+               label: str | None = None, every: bool = False) -> list[Detection2D]:
+        """Best detection (mask) per name scoring at least MIN_SCORE, strongest first.
 
         `hidden` (bool, image shape) marks pixels to ignore, e.g. the robot's own gripper.
         `label` names every detection instead of its prompt (prompts standing for one object).
+        `every` keeps all detections, not only the best per name (to spot look-alikes).
         """
         prompts = tuple(dict.fromkeys(names))
         if not prompts:
@@ -139,12 +144,13 @@ class Detector:
         scores = result.boxes.conf.cpu().numpy()
         classes = result.boxes.cls.cpu().numpy().astype(int)
         masks = result.masks.data.cpu().numpy() > 0.5
-        best: dict[str, Detection2D] = {}
+        best: dict[str | int, Detection2D] = {}
         for index in np.argsort(-scores):
             prompt = prompts[classes[index]]
             name = label or prompt
-            if name not in best and masks[index].any():
-                best[name] = Detection2D(name, np.argwhere(masks[index]),
+            key = index if every else name
+            if key not in best and masks[index].any():
+                best[key] = Detection2D(name, np.argwhere(masks[index]),
                                          float(scores[index]), prompt)
         return list(best.values())
 

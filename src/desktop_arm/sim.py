@@ -86,6 +86,22 @@ def capture_rgbd(model: mujoco.MjModel, data: mujoco.MjData, camera: str,
                               data.cam_xmat[cam.id].reshape(3, 3).copy())
 
 
+def robot_pixels(model: mujoco.MjModel, data: mujoco.MjData, camera: str, root: str,
+                 size: int = 480) -> np.ndarray:
+    """Pixels (bool, size x size) of camera `camera` that show the robot rooted at body `root`.
+
+    The wrist camera sees the gripper at a fixed place for a given jaw opening; on the real
+    arm this mask is calibrated once per opening with nothing on the table.
+    """
+    with mujoco.Renderer(model, height=size, width=size) as renderer:
+        renderer.enable_segmentation_rendering()
+        renderer.update_scene(data, camera=camera)
+        geom = renderer.render()[..., 0]
+    robot_root = model.body_rootid[model.body(root).id]
+    is_robot = np.append(model.body_rootid[model.geom_bodyid] == robot_root, False)
+    return is_robot[np.where(geom >= 0, geom, -1)]
+
+
 def save_ppm(path: Path, rgb: np.ndarray) -> None:
     """Write an HxWx3 uint8 image as binary PPM (opens in Preview), creating parent dirs."""
     path.parent.mkdir(parents=True, exist_ok=True)

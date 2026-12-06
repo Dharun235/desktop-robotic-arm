@@ -1,42 +1,48 @@
-"""Stage 3 (depth / 3D): turn 2D detections and a depth image into objects in the world frame.
+"""Stage 3 (depth / 3D): turn 2D masks and a depth image into objects in the world frame.
 
-For each detection: keep its top-face pixels (the camera also sees side walls), take their
-world points (`frames.Camera`), and measure position, top height, footprint width, shape (box
-vs round from how far the blob reaches from its centroid) and yaw. Objects resting on another
-object get that object's top as their `base`. Assumes a camera looking roughly straight down
-at a table at world z = 0.
+`localize` measures one detection: its world points (`frames.Camera`) above the table give
+the position, top height and footprint. The footprint is fitted along its principal axes:
+`width` is the narrow side (the gripper closes across it, along `yaw`) and `length` the long
+side, so a lying toy lion is 25 mm wide and 69 mm long. `obstacles` finds everything else
+standing on the table (unnamed blobs) so planning can steer clear of it. Objects resting on
+another object get that object's top as their `base`. Assumes a camera looking roughly
+straight down at a table at world z = 0.
 """
 
 from dataclasses import dataclass, replace
 
+import cv2
 import numpy as np
 
 from desktop_arm.frames import Camera
 from desktop_arm.perception import Detection2D
 
 MIN_HEIGHT = 0.0015  # m above the table; ignores table texture and shadows
-FLAT_HEIGHT = 0.008  # objects lower than this are flat targets (plates, mats)
+FLAT_HEIGHT = 0.02  # lower objects are flat place targets: saucers measured 14-15 mm tall,
+# the lowest toy 37 mm
 MAX_TOP = 0.10  # m; anything higher is the arm, not a table object
-TOP_BAND = 0.004  # pixels within this of the blob's top height form its top face
-# Smallest top face that counts as an object, m^2. Measured from the wrist survey pose: the
-# corners of a 30 mm cube peeking out under a 25 mm cube were 68 and 83 mm^2; the smallest
-# real top face (24 mm cylinder) is 445 mm^2. World area, so camera distance does not matter.
-MIN_FACE_AREA = 2e-4
-MERGE_DISTANCE = 0.02  # m; same-colour objects closer than this in two views are one object
-# max centroid distance / sqrt(area): square 0.707, disc 0.564 (rotation invariant)
-BOX_REACH = 0.64
+UPPER_PART = 0.5  # footprint from points above this fraction of the top: walls lean outward
+# Smallest blob that counts as an object, m^2 of world area (camera distance does not matter);
+# slivers of a hidden object or mask fringes are smaller.
+MIN_AREA = 2e-4
+EXTENT_PERCENTILE = 2  # footprint extents from the 2nd-98th percentile: ignores stray pixels
+MERGE_DISTANCE = 0.03  # m; same-label objects closer than this in two views are one object
+MASK_GROW = 4  # px added around named masks before looking for unnamed obstacles
+OBSTACLE = "object"  # label of an unnamed obstacle
 
 
 @dataclass(frozen=True)
 class Object3D:
-    """One object on the table. Positions in world metres; yaw of a box face, radians."""
+    """One object on the table. World metres; yaw is the direction the gripper closes, rad."""
 
-    color: str
-    kind: str  # "block", "cylinder" or "plate" (flat)
+    label: str  # the user's words, or OBSTACLE
+    prompt: str  # detector prompt that found it ("" for obstacles); used to look again
+    kind: str  # "object" (graspable shape) or "flat" (saucer, mat: a place target only)
     x: float
     y: float
-    top: float
-    width: float
+    top: float  # highest point; for flat objects the surface things rest on
+    width: float  # narrow footprint side, along yaw
+    length: float  # long footprint side, across yaw
     yaw: float
     pixels: int
     base: float = 0.0  # height of what it stands on (table = 0)
@@ -47,77 +53,103 @@ class Object3D:
         return self.top - self.base
 
     @property
-    def label(self) -> str:
-        """Human-readable name, e.g. 'red block'."""
-        return f"{self.color} {self.kind}"
+    def size(self) -> float:
+        """Largest footprint side: the clearance it needs, m."""
+        return max(self.width, self.length)
 
 
-def localize(detections: list[Detection2D], depth: np.ndarray, camera: Camera,
-             ignore: list[tuple[float, float, float]] = ()) -> list[Object3D]:
-    """Objects for `detections`, largest first.
+def localize(detection: Detection2D, depth: np.ndarray, camera: Camera,
+             ignore: list[tuple[float, float, float]] = ()) -> Object3D | None:
+    """The object for `detection`, or None when it cannot be measured.
 
-    `ignore` lists (x, y, radius) world discs to skip, e.g. the arm base. Dropped: detections
-    touching the image border (cut off), with a top above MAX_TOP (the arm) or a top face
-    under MIN_FACE_AREA (slivers of a hidden object).
+    None when the mask touches the image border (cut off), its top is above MAX_TOP (the arm),
+    it covers less than MIN_AREA, or its centre lies in an `ignore` (x, y, radius) world disc.
     """
-    points = camera.to_world(camera.back_project(depth))
-    last_row, last_col = depth.shape[0] - 1, depth.shape[1] - 1
+    rows, cols = detection.pixels[:, 0], detection.pixels[:, 1]
+    if rows.min() == 0 or cols.min() == 0 or rows.max() == depth.shape[0] - 1 \
+            or cols.max() == depth.shape[1] - 1:
+        return None
+    points = camera.to_world(camera.back_project(depth))[rows, cols]
+    points = points[points[:, 2] > MIN_HEIGHT]  # mask fringe spilling onto the table
+    if len(points) == 0:
+        return None
+    # Flat when most of it is low: a saucer with a toy in it stays a saucer (measured: the
+    # toy lifted the 95th-percentile height of the saucer mask to 40 mm).
+    flat = float(np.median(points[:, 2])) < FLAT_HEIGHT
+    if flat:
+        points = points[points[:, 2] < FLAT_HEIGHT]
+    # A flat object's top is the surface things rest on (a dish's floor, not its rim): a
+    # 50 mm figure released at the 15 mm rim of a saucer fell 10 mm and tipped over.
+    top = float(np.median(points[:, 2]) if flat else np.percentile(points[:, 2], 95))
+    area = len(points) * camera.metres_per_pixel(float(np.median(depth[rows, cols]))) ** 2
+    if top > MAX_TOP or area < MIN_AREA:
+        return None
+    xy = points[:, :2] if flat else points[points[:, 2] > UPPER_PART * top, :2]
+    centre = xy.mean(axis=0)
+    if any(np.hypot(*(centre - (ix, iy))) < radius for ix, iy, radius in ignore):
+        return None
+    _, axes = np.linalg.eigh(np.cov((xy - centre).T))  # columns: minor, major
+    spans = [np.ptp(np.percentile((xy - centre) @ axes[:, i],
+                                  [EXTENT_PERCENTILE, 100 - EXTENT_PERCENTILE]))
+             for i in (0, 1)]
+    yaw = float(np.arctan2(axes[1, 0], axes[0, 0]) % np.pi)
+    return Object3D(detection.label, detection.prompt, "flat" if flat else "object",
+                    float(centre[0]), float(centre[1]), top, float(spans[0]), float(spans[1]),
+                    yaw, len(points))
+
+
+def obstacles(depth: np.ndarray, camera: Camera, named: list[np.ndarray],
+              hidden: np.ndarray | None = None,
+              ignore: list[tuple[float, float, float]] = ()) -> list[Object3D]:
+    """Unnamed objects: blobs standing on the table outside the `named` masks (pixel arrays).
+
+    `hidden` (bool) marks pixels to skip, e.g. the robot's gripper.
+    """
+    mask = above_table(depth, camera)
+    if hidden is not None:
+        mask &= ~hidden
+    taken = np.zeros(depth.shape, np.uint8)
+    for pixels in named:
+        taken[pixels[:, 0], pixels[:, 1]] = 1
+    taken = cv2.dilate(taken, np.ones((2 * MASK_GROW + 1,) * 2, np.uint8))
+    count, labels = cv2.connectedComponents((mask & (taken == 0)).astype(np.uint8), 4)
     found = []
-    for detection in detections:
-        rows, cols = detection.pixels[:, 0], detection.pixels[:, 1]
-        if rows.min() == 0 or cols.min() == 0 or rows.max() == last_row \
-                or cols.max() == last_col:
-            continue
-        heights = points[rows, cols, 2]
-        top = float(np.percentile(heights, 90))
-        if top > MAX_TOP:
-            continue
-        face = heights > top - TOP_BAND
-        xy = points[rows[face], cols[face], :2]
-        centre = xy.mean(axis=0)
-        if any(np.hypot(*(centre - (ix, iy))) < radius for ix, iy, radius in ignore):
-            continue
-        area = face.sum() * camera.metres_per_pixel(depth[rows[face], cols[face]].mean()) ** 2
-        if area < MIN_FACE_AREA:
-            continue
-        offsets = xy - centre
-        reach = np.hypot(offsets[:, 0], offsets[:, 1])
-        corner = offsets[reach.argmax()]
-        is_box = reach.max() / np.sqrt(area) > BOX_REACH
-        if top < FLAT_HEIGHT:
-            kind = "plate"
-        else:
-            kind = "block" if is_box else "cylinder"
-        width = np.sqrt(area) if is_box else 2 * np.sqrt(area / np.pi)
-        yaw = (np.arctan2(corner[1], corner[0]) - np.pi / 4) % (np.pi / 2) if is_box else 0.0
-        found.append(Object3D(detection.label, kind, float(centre[0]), float(centre[1]), top,
-                              float(width), float(yaw), int(face.sum())))
-    return sorted(_stand_on(found), key=lambda o: -o.pixels)
+    for index in range(1, count):
+        blob = Detection2D(OBSTACLE, np.argwhere(labels == index), 0.0, "")
+        obj = localize(blob, depth, camera, ignore)
+        if obj is not None:
+            found.append(obj)
+    return found
 
 
 def merge_views(views: list[list[Object3D]]) -> list[Object3D]:
-    """One list from several views: same-colour objects within MERGE_DISTANCE are one object.
+    """One list from several views: same-label objects within MERGE_DISTANCE are one object.
 
-    Keeps the sighting with the largest top face (least hidden), largest first.
+    Keeps the sighting with the most pixels (least hidden), sets `base`, largest first.
     """
     merged: list[Object3D] = []
     for obj in (o for view in views for o in view):
-        same = next((m for m in merged if m.color == obj.color
+        same = next((m for m in merged if m.label == obj.label
                      and np.hypot(m.x - obj.x, m.y - obj.y) < MERGE_DISTANCE), None)
         if same is None:
             merged.append(obj)
         elif obj.pixels > same.pixels:
             merged[merged.index(same)] = obj
-    return sorted(merged, key=lambda o: -o.pixels)
+    return sorted(_stand_on(merged), key=lambda o: -o.pixels)
+
+
+def heights(depth: np.ndarray, camera: Camera) -> np.ndarray:
+    """Height above the table (world z, m) of every pixel."""
+    return camera.to_world(camera.back_project(depth))[..., 2]
 
 
 def above_table(depth: np.ndarray, camera: Camera) -> np.ndarray:
-    """Pixels more than MIN_HEIGHT above the table: the foreground mask for `perception`."""
-    return camera.to_world(camera.back_project(depth))[..., 2] > MIN_HEIGHT
+    """Pixels more than MIN_HEIGHT above the table."""
+    return heights(depth, camera) > MIN_HEIGHT
 
 
 def _stand_on(found: list[Object3D]) -> list[Object3D]:
-    """Set each object's `base` to the top of the object under its centre, if any."""
+    """Set each object's `base` to the top of a lower object under its centre, if any."""
     placed = []
     for obj in found:
         under = [o.top for o in found if o is not obj and o.top < obj.top - FLAT_HEIGHT / 2

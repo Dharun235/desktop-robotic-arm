@@ -37,9 +37,9 @@ from desktop_arm.tabletop import TabletopSim
 
 def to_msg(obj: Object3D) -> DetectedObject:
     """Object3D -> DetectedObject message."""
-    return DetectedObject(color=obj.color, kind=obj.kind,
+    return DetectedObject(label=obj.label, kind=obj.kind,
                           top_center=Point(x=obj.x, y=obj.y, z=obj.top),
-                          width=obj.width, height=obj.height, yaw=obj.yaw)
+                          width=obj.width, length=obj.length, height=obj.height, yaw=obj.yaw)
 
 
 class SimNode(Node):
@@ -109,7 +109,8 @@ class SimNode(Node):
         """Fill the service response with current (or last, when busy) detections."""
         if self.sim.held is None and self.lock.acquire(blocking=False):
             try:
-                seen = self.sim.look()
+                self.sim.survey()
+                seen = self.sim.look([])  # unnamed: objects are named by commands
             finally:
                 self.lock.release()
         else:

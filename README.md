@@ -84,10 +84,10 @@ camera) finds the objects from a survey pose, the command is grounded in what it
 [docs/LANGUAGE_CONTROL.md](docs/LANGUAGE_CONTROL.md).
 
 ```sh
-python -m desktop_arm.tabletop "put the red cube on the white plate" "stack the blue cube on the red cube"
-python -m desktop_arm.tabletop                 # interactive prompt: arm> pick up the yellow cylinder
+python -m desktop_arm.tabletop "put the toy lion on the orange saucer" "pick up the little plumber figure"
+python -m desktop_arm.tabletop                 # interactive prompt: arm> pick up the toy lion
 mjpython -m desktop_arm.tabletop --viewer      # watch it live
-python -m desktop_arm.tabletop "pick up the blue cube" --record captures/demo.mp4   # MP4 + captions
+python -m desktop_arm.tabletop "pick up the toy lion" --record captures/demo.mp4   # MP4 + captions
 ```
 
 ## ROS 2 (Jazzy on Colima)
@@ -98,7 +98,7 @@ The same sim runs as a ROS 2 node with a `pick_place` action, `list_objects` ser
 ```sh
 scripts/ros up                                   # Colima + container + colcon build
 scripts/ros sim                                  # terminal 1: the sim node
-scripts/ros say "put the red cube on the white plate"   # terminal 2
+scripts/ros say "put the toy lion on the orange saucer"   # terminal 2
 scripts/ros objects
 ```
 

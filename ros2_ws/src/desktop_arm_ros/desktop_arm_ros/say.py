@@ -25,8 +25,9 @@ def list_objects(node: Node) -> int:
     rclpy.spin_until_future_complete(node, future)
     for obj in future.result().objects:
         p = obj.top_center
-        print(f"{obj.color:7s} {obj.kind:9s} at ({p.x:.3f}, {p.y:.3f}) "
-              f"height {obj.height * 1000:.0f} mm width {obj.width * 1000:.0f} mm")
+        print(f"{obj.label:8s} {obj.kind:6s} at ({p.x:.3f}, {p.y:.3f}) "
+              f"height {obj.height * 1000:.0f} mm {obj.width * 1000:.0f} x "
+              f"{obj.length * 1000:.0f} mm")
     return 0
 
 

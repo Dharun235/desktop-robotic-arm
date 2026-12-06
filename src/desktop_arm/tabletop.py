@@ -1,13 +1,14 @@
 """Language-driven pick and place on a tabletop with the SO-101 + ParaFlex arm in MuJoCo.
 
-    python -m desktop_arm.tabletop "put the red cube on the white plate"
+    python -m desktop_arm.tabletop "put the toy lion on the brown saucer"
     python -m desktop_arm.tabletop            # interactive: type commands, 'look', 'quit'
 
 `TabletopSim` owns the simulated world and runs the modular pipeline (docs/ARCHITECTURE.md):
-language -> perception -> localize (depth/3D, world frame) -> grounding -> planning -> control
-(`ArmController`) -> verify. The only sensors are the wrist camera (RGB-D) and the gripper
-load. The "side" camera is an observer view for videos and is never used to decide anything.
-MuJoCo ground truth (contacts, final pose) only scores the outcome.
+language -> perception (find each named object: YOLOE prompts checked by SigLIP2) -> localize
+(depth/3D, world frame) -> grounding -> planning -> control (`ArmController`) -> verify.
+The only sensors are the wrist camera (RGB-D) and the gripper load. The "side" camera is an
+observer view for videos and is never used to decide anything. MuJoCo ground truth
+(contacts, final pose) only scores the outcome.
 
 Failure behavior: commands that cannot be grounded or reached raise `ValueError` with a
 readable reason before the arm moves; a grasp or placement that fails is reported in
@@ -24,9 +25,11 @@ import mujoco
 import numpy as np
 
 from desktop_arm import grounding, language, localize, monitor, paraflex, perception, planning
+from desktop_arm.frames import Camera
 from desktop_arm.recording import Recorder
 from desktop_arm.sim import (
     GRIP_FRICTION,
+    RESOURCES,
     SO101_JOINTS,
     SO101_PARK,
     ArmController,
@@ -34,49 +37,59 @@ from desktop_arm.sim import (
     add_tabletop,
     capture_rgbd,
     render,
+    robot_pixels,
     save_ppm,
     viewer_hook,
 )
 
-# Orange is deep: a lit (0.95, 0.5, 0.08) surface was detected as yellow.
-RGBA = {"red": (0.85, 0.12, 0.10, 1), "orange": (0.90, 0.30, 0.02, 1),
-        "yellow": (0.95, 0.85, 0.10, 1), "green": (0.15, 0.70, 0.20, 1),
-        "blue": (0.10, 0.30, 0.90, 1), "purple": (0.55, 0.20, 0.75, 1),
-        "white": (0.95, 0.95, 0.95, 1)}
+SCANNED_OBJECTS = RESOURCES / "scanned_objects" / "models"  # `make fetch-resources`
+SURVEY_PIXELS = 960  # YOLOE found the toys at 960 px; small toys were missed at 480
 ARM_KEEPOUT = 0.11  # m around the pan axis: the arm base is not an object
-# Wrist camera looking down 0.33 m above the table, gripper closed so the fins stay out of
-# view. Measured on DEFAULT_LAYOUT: all 6 objects found, positions within 0.3 mm.
+# Wrist camera looking down 0.33 m above the table, gripper closed so the fins stay compact.
 SURVEY = np.array([0.0, -0.782, 0.291, 1.544, 0.0])
 # Shoulder-pan angles of the survey sweep, rad. One view covers |y| < 0.21 m; an object put
 # at y = 0.21 m was cut off by the image edge. +-0.45 rad extends cover to |y| < 0.27 m.
 SURVEY_PANS = (0.0, 0.45, -0.45)
+CAMERA_REACH = 0.25  # m from the pan axis in y: a goal further out is half outside the views
+# (a 93 mm bus put at y = 0.246 m was cut by the image edge and could not be checked)
 SURVEY_SECONDS = 2.0  # the jaw needs this long to close from fully open; at 1 s the fins
-# still hid the yellow cylinder's top (seen as a block, 5.5 mm off)
+# still hid part of an object
 MAX_ATTEMPTS = 3  # tries per command before giving up
 MAX_ALIGN = 2  # wrist-camera grasp corrections per attempt
 
 
 @dataclass(frozen=True)
 class SceneObject:
-    """A graspable or flat object. size: box half extents or (radius, half height)."""
+    """A scanned household object (Google Scanned Objects, MJCF by kevinzakka, CC-BY 4.0)."""
 
     name: str
-    color: str
-    kind: str  # MuJoCo primitive: "box" or "cylinder"
-    size: tuple[float, ...]
+    asset: str  # folder under SCANNED_OBJECTS
+    scale: float  # toys are shrunk to fit the 50 mm gripper; dishes to fit the reach
     xy: tuple[float, float]  # relative to the shoulder-pan axis, m
     yaw: float = 0.0
-    mass: float = 0.02
+    mass: float = 0.03
 
 
 DEFAULT_LAYOUT = (
-    SceneObject("red_cube", "red", "box", (0.015, 0.015, 0.015), (0.20, -0.07), 0.3),
-    SceneObject("blue_cube", "blue", "box", (0.0125, 0.0125, 0.0125), (0.25, 0.03)),
-    SceneObject("yellow_cylinder", "yellow", "cylinder", (0.014, 0.0225), (0.17, 0.07)),
-    SceneObject("green_cylinder", "green", "cylinder", (0.012, 0.0175), (0.26, -0.03)),
-    SceneObject("white_plate", "white", "cylinder", (0.04, 0.0015), (0.20, 0.15), mass=0.1),
-    SceneObject("purple_plate", "purple", "cylinder", (0.035, 0.0015), (0.15, -0.17), mass=0.1),
+    SceneObject("bus", "SCHOOL_BUS", 1.0, (0.20, -0.07)),  # 32 x 98 x 38 mm
+    SceneObject("mario", "Nintendo_Mario_Action_Figure", 0.5, (0.25, 0.03)),  # 32 x 27 x 51
+    SceneObject("lion", "Schleich_Lion_Action_Figure", 0.6, (0.27, -0.12), 0.5),  # 69 x 25 x 42
+    SceneObject("android", "Android_Figure_Orange", 0.6, (0.17, 0.07)),  # 40 x 28 x 49
+    SceneObject("orange_saucer", "Cole_Hardware_Saucer_Glazed_6", 0.55, (0.19, 0.16), mass=0.1),
+    SceneObject("brown_saucer", "Ecoforms_Plant_Saucer_S14MOCHA", 0.55, (0.15, -0.17),
+                mass=0.1),
 )
+
+
+@dataclass(frozen=True, eq=False)
+class View:
+    """One survey image: RGB, depth (m), camera pose and the pixels showing the robot."""
+
+    rgb: np.ndarray
+    depth: np.ndarray
+    camera: Camera
+    robot: np.ndarray  # bool, the robot's own pixels: its orange fins were taken for an
+    # "orange android", and at the hover pose they hid the object from the detector
 
 
 @dataclass(frozen=True)
@@ -99,25 +112,35 @@ def build_scene(layout: tuple[SceneObject, ...] = DEFAULT_LAYOUT) -> tuple[mujoc
                                                                            np.ndarray]:
     """Compile arm, table, objects and a side observer camera; return model and pan xy.
 
-    Raises FileNotFoundError when `make fetch-resources` has not been run.
+    Each object is a free body named after `SceneObject.name`. Raises FileNotFoundError
+    when `make fetch-resources` has not been run.
     """
     if not paraflex.MODEL.exists():
         raise FileNotFoundError(f"{paraflex.MODEL} missing; run `make fetch-resources`")
     spec = mujoco.MjSpec.from_file(str(paraflex.MODEL))
+    spec.visual.global_.offwidth = spec.visual.global_.offheight = SURVEY_PIXELS  # renderer
     pan_xy = add_tabletop(spec, "base", SO101_JOINTS[0])
     world = spec.worldbody
     world.add_camera(name="side", pos=[pan_xy[0] + 0.62, -0.42, 0.42],
                      xyaxes=[0.6, 0.8, 0, -0.4, 0.3, 0.87])
     for obj in layout:
-        half_height = obj.size[-1]
+        path = SCANNED_OBJECTS / obj.asset / "model.xml"
+        if not path.exists():
+            raise FileNotFoundError(f"{path} missing; run `make fetch-resources`")
+        child = mujoco.MjSpec.from_file(str(path))
+        for mesh in child.meshes:
+            mesh.scale = [obj.scale] * 3
+        body = child.body("model")
+        collision = [g for g in body.geoms if g.group == 3]  # group 2 is the visual mesh
+        for geom in collision:
+            geom.mass = obj.mass / len(collision)
+            geom.friction = list(GRIP_FRICTION)
+            geom.condim = 4
         x, y = pan_xy + np.array(obj.xy)
-        body = world.add_body(name=obj.name, pos=[x, y, half_height],
-                              quat=[cos(obj.yaw / 2), 0, 0, sin(obj.yaw / 2)])
-        body.add_freejoint()
-        geom_type = {"box": mujoco.mjtGeom.mjGEOM_BOX,
-                     "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER}[obj.kind]
-        body.add_geom(type=geom_type, size=[*obj.size, 0][:3], mass=obj.mass,
-                      rgba=RGBA[obj.color], friction=list(GRIP_FRICTION), condim=4)
+        frame = world.add_frame(pos=[x, y, 0.001], quat=[cos(obj.yaw / 2), 0, 0, sin(obj.yaw / 2)])
+        attached = frame.attach_body(body, f"{obj.name}/", "")  # prefix keeps mesh names unique
+        attached.name = obj.name
+        attached.add_freejoint()
     return spec.compile(), pan_xy
 
 
@@ -125,28 +148,38 @@ class TabletopSim:
     """A live tabletop scene that executes typed commands one after another.
 
     `on_step(model, data)` runs after every physics step (viewer, ROS joint states);
-    `on_stage(name)` runs when a pipeline or motion stage starts (ROS action feedback).
+    `on_stage(name)` runs when a pipeline or motion stage starts (ROS action feedback);
+    `on_find(words, i, n, prompt, detection, match)` reports each detector prompt tried while
+    finding an object (progress display, see `perception.find`).
     """
 
     def __init__(self, layout: tuple[SceneObject, ...] = DEFAULT_LAYOUT,
                  on_step: StepHook | None = None,
                  on_stage: Callable[[str], None] | None = None,
-                 reader: language.TaskReader | None = None):
+                 on_find: Callable[..., None] | None = None,
+                 reader: language.TaskReader | None = None,
+                 detector: perception.Detector | None = None,
+                 verifier: perception.Verifier | None = None):
         self.layout = layout
-        self.reader = reader  # loaded on the first command when None
+        self.reader, self.detector, self.verifier = reader, detector, verifier  # lazy if None
         self.model, self.pan_xy = build_scene(layout)
         self.data = mujoco.MjData(self.model)
         self.arm = ArmController(self.model, self.data, SO101_JOINTS, paraflex.ACTUATOR,
                                  paraflex.SITE, paraflex.FIN_TIP_PAST_TCP, on_step)
         self.on_stage = on_stage or (lambda stage: None)
+        self.on_find = on_find
         self.held: tuple[localize.Object3D, int] | None = None  # (as seen, body id)
-        self.last_object: str | None = None  # label of the last object, for "it"
+        self.last_object: str | None = None  # words naming the last object, for "it"
         self.seen: list[localize.Object3D] = []  # objects the last plan used
+        self.views: list[View] = []  # last survey
         self.arm.place_at(SO101_PARK, paraflex.servo_angle(paraflex.MAX_GAP))
         self.arm.settle(300)
+        # Ground truth for scoring: each body's origin height resting on the table.
+        self.table_z = {self.model.body(o.name).id: float(self.data.xpos[self.model.body(
+            o.name).id][2]) for o in layout}
 
-    def look(self) -> list[localize.Object3D]:
-        """Stages 2-4: sweep the wrist camera over SURVEY_PANS and fuse the views (world frame).
+    def survey(self) -> list[View]:
+        """Sweep the wrist camera over SURVEY_PANS and keep the images (stage 2 input).
 
         Moves the arm and closes the gripper; call only with nothing held.
         """
@@ -155,29 +188,91 @@ class TabletopSim:
             pose = SURVEY.copy()
             pose[0] = pan
             self.arm.move(pose, paraflex.SERVO_MIN, SURVEY_SECONDS if index == 0 else 0.8)
-            rgb, depth, camera = capture_rgbd(self.model, self.data, "wrist_cam")
-            found = perception.detect(rgb, localize.above_table(depth, camera))
-            views.append(localize.localize(found, depth, camera, [(*self.pan_xy, ARM_KEEPOUT)]))
-        return localize.merge_views(views)
+            views.append(self._capture())
+        self.views = views
+        return views
+
+    def find(self, words: str, text: str) -> localize.Object3D:
+        """Stages 2-4 for one object: find `words` in the survey views, then measure it.
+
+        Raises ValueError naming every prompt tried when no detection passes the check.
+        """
+        self._load_models()
+        names = self.detector.shortlist(words)
+        prompts = perception.candidates(words, names,
+                                        self.reader.rank(text, [n for n, _ in names]))
+        report = None if self.on_find is None else \
+            (lambda *step: self.on_find(words, *step))
+        found = perception.find(self.detector, self.verifier, words, prompts,
+                                [v.rgb for v in self.views], [v.robot for v in self.views],
+                                report)
+        if found.detection is None:
+            raise ValueError(f"I can't find the {words} (tried: {', '.join(found.tried)})")
+        objects = localize.merge_views([[o for o, _ in self._sightings(
+            words, found.detection.prompt)]])
+        if not objects:
+            raise ValueError(f"the {words} is at the edge of every view; I can't measure it")
+        if len(objects) > 1:
+            raise ValueError(f"which {words}? I see {len(objects)}: " + ", ".join(
+                f"one at ({o.x - self.pan_xy[0]:.2f}, {o.y - self.pan_xy[1]:.2f})"
+                for o in objects))
+        return objects[0]
+
+    def look(self, named: list[localize.Object3D]) -> list[localize.Object3D]:
+        """The `named` objects plus every unnamed object standing on the table (obstacles)."""
+        keepout = [(*self.pan_xy, ARM_KEEPOUT)]
+        masks = [[] for _ in self.views]
+        on_dishes = [[] for _ in self.views]  # whatever stands on a named dish is an obstacle
+        for obj in named:
+            for index, view in enumerate(self.views):
+                for d in self.detector.detect(view.rgb, [obj.prompt], view.robot, label=obj.label):
+                    pixels = d.pixels
+                    if obj.kind == "flat":
+                        height = localize.heights(view.depth, view.camera)[pixels[:, 0],
+                                                                           pixels[:, 1]]
+                        on_dish = perception.Detection2D(
+                            localize.OBSTACLE, pixels[height >= localize.FLAT_HEIGHT], 0.0, "")
+                        pixels = pixels[height < localize.FLAT_HEIGHT]
+                        if len(on_dish.pixels):
+                            on_dishes[index].append(
+                                localize.localize(on_dish, view.depth, view.camera, keepout))
+                    masks[index].append(pixels)
+        others = localize.merge_views([localize.obstacles(
+            v.depth, v.camera, masks[i], v.robot, keepout) + [o for o in on_dishes[i] if o]
+            for i, v in enumerate(self.views)])
+        others = [o for o in others if all(  # an object one view missed is no obstacle
+            np.hypot(o.x - n.x, o.y - n.y) > localize.MERGE_DISTANCE
+            for n in named if n.kind != "flat")]
+        return named + others
 
     def frame(self) -> np.ndarray:
         """Side observer view and wrist camera view side by side."""
         return render(self.model, self.data, ("side", "wrist_cam"), 360, 360)
 
     def plan(self, text: str) -> grounding.Goal:
-        """Stages 1-5: ground `text` in the current view. Raises ValueError if it cannot."""
+        """Stages 1-5: ground `text` in a fresh survey. Raises ValueError if it cannot."""
         self.on_stage("read")
-        if self.reader is None:
-            self.reader = language.TaskReader()
+        self._load_models()
         task = self.reader.read(text, self.last_object)
+        if self.held is not None and task.obj != self.held[0].label:
+            raise ValueError(f"I am holding the {self.held[0].label}; put it down first")
         self.on_stage("detect")
         # While holding, the survey pose would need the gripper closed on air: reuse the
-        # pre-grasp view.
-        seen = self.look() if self.held is None else self.seen
-        goal = grounding.resolve(task, seen, planning.MAX_OBJECT_WIDTH)
+        # pre-grasp views.
+        if self.held is None:
+            self.survey()
+        obj = self.held[0] if self.held is not None else self.find(task.obj, text)
+        target = self.find(task.target, text) if task.target else None
+        if target is not None and np.hypot(target.x - obj.x, target.y - obj.y) < \
+                localize.MERGE_DISTANCE:
+            raise ValueError(f"the {task.obj} and the {task.target} look like the same object")
+        seen = self.look([o for o in (obj, target) if o is not None])
+        goal = grounding.resolve(task, seen[0], target and seen[1], seen,
+                                 planning.MAX_OBJECT_WIDTH)
+        if goal.place_xy is not None and \
+                abs(goal.place_xy[1] - self.pan_xy[1]) + goal.obj.size / 2 > CAMERA_REACH:
+            raise ValueError(f"{goal.summary} would put it outside what the camera can check")
         self.seen = seen
-        if self.held is not None and goal.obj is not self.held[0]:
-            raise ValueError(f"I am holding the {self.held[0].label}; put it down first")
         self.last_object = goal.obj.label
         return goal
 
@@ -205,7 +300,7 @@ class TabletopSim:
         others = [self.model.body(o.name).id for o in self.layout if
                   self.model.body(o.name).id != body]
         before = {b: self.data.xpos[b][:2].copy() for b in others}
-        rest_z = float(self.data.xpos[body][2])
+        rest_z = self.table_z[body]
         grasped = lifted = holding
         problem = None
         watch = None  # drop check, active while the object is carried
@@ -243,12 +338,14 @@ class TabletopSim:
                                  sensed=problem is None, notes=(problem,) if problem else ())
         self.held = None
         self.on_stage("check")
-        self.seen = self.look()
+        self.survey()
+        self.seen = [o for o, _ in self._sightings(goal.obj.label, goal.obj.prompt)]
         sensed = monitor.find_placed(goal, self.seen) is not None
         final = self.data.xpos[body]
         error = float(np.hypot(*(final[:2] - goal.place_xy))) * 1000
         upright = bool(self.data.xmat[body].reshape(3, 3)[2, 2] > 0.95)
-        resting = abs(float(final[2]) - (goal.support_top + goal.obj.height / 2)) < 0.006
+        # Body origin is the object's base; on a dish it may sink below the rim height.
+        resting = rest_z - 0.003 < float(final[2]) < rest_z + goal.support_top + 0.006
         shift = self._max_shift(before, exclude=goal)
         success = grasped and lifted and upright and resting and error < 10 and shift < 5
         return CommandResult(success, goal.summary, grasped, lifted, round(error, 1),
@@ -270,11 +367,54 @@ class TabletopSim:
             self._recover()
         return replace(result, attempts=attempt, notes=tuple(notes))
 
-    def look_wrist(self) -> list[localize.Object3D]:
-        """Stages 2-4 from the current pose (oblique: trust positions and heights, not kind)."""
-        rgb, depth, camera = capture_rgbd(self.model, self.data, "wrist_cam")
-        return localize.localize(perception.detect(rgb, localize.above_table(depth, camera)),
-                                 depth, camera)
+    def look_wrist(self, obj: localize.Object3D) -> list[localize.Object3D]:
+        """Where `obj` is now, from the current pose: the blob standing on the table nearest it.
+
+        Depth only, robot pixels masked: at the hover pose YOLOE missed a toy lion it had
+        found from the survey pose, while the depth blob was clear. Oblique close view:
+        trust the position, not the footprint.
+        """
+        view = self._capture()
+        # Above dish height, so a toy touching or inside a dish is its own blob.
+        low = localize.heights(view.depth, view.camera) < localize.FLAT_HEIGHT
+        found = localize.obstacles(view.depth, view.camera, [], view.robot | low)
+        return [replace(o, label=obj.label, prompt=obj.prompt) for o in found]
+
+    def _capture(self) -> View:
+        """Wrist camera RGB-D with the robot's own pixels marked."""
+        rgb, depth, camera = capture_rgbd(self.model, self.data, "wrist_cam", SURVEY_PIXELS)
+        return View(rgb, depth, camera,
+                    robot_pixels(self.model, self.data, "wrist_cam", "base", SURVEY_PIXELS))
+
+    def _sightings(self, words: str, prompt: str) -> list[tuple[localize.Object3D, float]]:
+        """`prompt` detections in the survey views passing the check, measured, with scores.
+
+        Every detection, not only the best per view, so a look-alike is not missed. Sightings
+        are grouped per object (MERGE_DISTANCE); objects whose best check is under LOOK_ALIKE
+        of the best object's are dropped as different things.
+        """
+        found = []
+        for view in self.views:
+            for detection in self.detector.detect(view.rgb, [prompt], view.robot, label=words,
+                                                  every=True):
+                match = self.verifier.match(view.rgb, detection.pixels, words)
+                if match < perception.MIN_MATCH:
+                    continue
+                obj = localize.localize(detection, view.depth, view.camera,
+                                        [(*self.pan_xy, ARM_KEEPOUT)])
+                if obj is not None:
+                    found.append((obj, match))
+        best_of = [max(m for p, m in found if np.hypot(p.x - o.x, p.y - o.y)
+                       < localize.MERGE_DISTANCE) for o, _ in found]
+        best = max(best_of, default=0.0)
+        return [hit for hit, own in zip(found, best_of, strict=True)
+                if own >= perception.LOOK_ALIKE * best]
+
+    def _load_models(self) -> None:
+        """Load the language model, detector and checker on first use (about 25 s)."""
+        self.reader = self.reader or language.TaskReader()
+        self.detector = self.detector or perception.Detector()
+        self.verifier = self.verifier or perception.Verifier()
 
     def _align(self, goal: grounding.Goal, waypoints: list[planning.Waypoint]
                ) -> tuple[grounding.Goal, list[planning.Waypoint], str | None]:
@@ -289,7 +429,7 @@ class TabletopSim:
             hover = waypoints[0]
             self.arm.move(hover.joints, hover.grip, hover.seconds)
             self.on_stage("align")
-            seen = monitor.find_target(goal.obj, self.look_wrist())
+            seen = monitor.find_target(goal.obj, self.look_wrist(goal.obj))
             if seen is None:
                 return goal, waypoints, f"the {goal.obj.label} is not in the wrist camera view"
             offset = np.hypot(seen.x - goal.obj.x, seen.y - goal.obj.y)
@@ -336,6 +476,18 @@ def _report(result: CommandResult) -> str:
             + "".join(f"\n  {note}" for note in result.notes))
 
 
+def _progress(words: str, i: int, n: int, prompt: str,
+              detection: perception.Detection2D | None, match: float) -> None:
+    """Print one `perception.find` try as a progress bar line."""
+    if detection is None:
+        state = "not seen"
+    else:
+        verdict = "PASS" if match >= perception.MIN_MATCH else "reject"
+        state = f"seen ({detection.score:.2f}), check {match:.3f} {verdict}"
+    print(f"  finding the {words} [{'#' * i}{'-' * (n - i)}] {i}/{n} '{prompt}': {state}",
+          flush=True)
+
+
 def main() -> int:
     """CLI: run commands from arguments, or an interactive prompt when none are given."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -345,7 +497,7 @@ def main() -> int:
     parser.add_argument("--record", type=Path, help="write an MP4 with captions, e.g. demo.mp4")
     args = parser.parse_args()
     window = recorder = None
-    sim = TabletopSim()
+    sim = TabletopSim(on_find=_progress)
     hooks = []
     if args.viewer:
         from mujoco import viewer
@@ -369,8 +521,11 @@ def main() -> int:
     failures = 0
     for index, text in enumerate(commands):
         if text.strip() == "look":
-            print("\n".join(f"  {d.label:14s} at ({d.x:.3f}, {d.y:.3f}) top {d.top * 1000:.0f} mm"
-                            f" width {d.width * 1000:.0f} mm" for d in sim.look()))
+            sim.survey()
+            sim._load_models()
+            print("\n".join(f"  {d.label:8s} at ({d.x:.3f}, {d.y:.3f}) top {d.top * 1000:.0f} mm"
+                            f" {d.width * 1000:.0f} x {d.length * 1000:.0f} mm"
+                            for d in sim.look([])))
             continue
         if recorder:
             recorder.caption(f"> {text}")

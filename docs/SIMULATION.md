@@ -99,8 +99,8 @@ Model notes:
 
 ## Language-driven tabletop pick and place
 
-`desktop_arm.tabletop` (SO-101 + ParaFlex, wrist RGB-D camera only, coloured blocks, cylinders
-and plates) executes typed commands; see [LANGUAGE_CONTROL.md](LANGUAGE_CONTROL.md) for the
+`desktop_arm.tabletop` (SO-101 + ParaFlex, wrist RGB-D camera only, scanned toys and
+dishes) executes typed commands; see [LANGUAGE_CONTROL.md](LANGUAGE_CONTROL.md) for the
 pipeline and results and [ROS2.md](ROS2.md) for the ROS 2 action wrapping it.
 
 ## Code structure
