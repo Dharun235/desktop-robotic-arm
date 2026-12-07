@@ -6,7 +6,8 @@ camera, simulated in MuJoCo, driven by MoveIt 2 through ros2_control, watched in
 Small pretrained models read the command and find the objects; stereo from the moving camera
 measures them. How: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 
-![the toy lion, put on the orange saucer by MoveIt](docs/media/lion_on_saucer.png)
+![Demo: start the sim, type "put the toy lion on the orange saucer" in Foxglove, the arm picks
+and places it, then surveys the table again (sped up)](docs/media/demo.gif)
 
 ## Install
 
@@ -33,7 +34,7 @@ then on a dish or a bare spot.
 | --- | --- |
 | `/command` | in: what to move and where (`std_msgs/String`) |
 | `/clicked_point` | in: the object, then where it goes (`geometry_msgs/PointStamped`) |
-| `/status` | each step: survey, plan, each move, done, or why not |
+| `/status` | each step: reading, plan, each move, done, survey, or why not |
 | `/survey/image` | the three survey views, own pixels darkened, chosen masks tinted |
 | `/scan` | the survey's stereo points in colour |
 | `/objects` | chosen objects, goal spot, obstacle columns, planned gripper poses |

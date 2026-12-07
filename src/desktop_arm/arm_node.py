@@ -148,6 +148,8 @@ class Worker:
             kind, value = self.node.jobs.get()
             try:
                 if kind == "say":
+                    # reading and finding take about a minute on CPU: say it was heard
+                    self.node.say(f"reading: {value}")
                     self._carry_out(self.table.plan(value))
                 else:
                     self._click(value)
