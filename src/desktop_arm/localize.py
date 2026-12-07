@@ -1,11 +1,11 @@
-"""Stage 3 (depth / 3D): turn 2D masks and a depth image into objects in the world frame.
+"""Step 4 (measure): turn 2D masks and a depth image into objects in the world frame.
 
 `localize` measures one detection: its world points (`frames.Camera`) above the table give
 the position, top height and footprint. The footprint is fitted along its principal axes:
 `width` is the narrow side (the gripper closes across it, along `yaw`) and `length` the long
-side, so a lying toy lion is 25 mm wide and 69 mm long. `obstacles` finds everything else
-standing on the table (unnamed blobs) so planning can steer clear of it. Objects resting on
-another object get that object's top as their `base`. Assumes a camera looking roughly
+side, so a lying toy lion is 25 mm wide and 69 mm long. Mask pixels without a depth reading take
+the height of the nearest measured mask pixel. Objects resting on another object get that
+object's top as their `base`. Assumes a camera looking roughly
 straight down at a table at world z = 0.
 """
 
@@ -27,15 +27,14 @@ UPPER_PART = 0.5  # footprint from points above this fraction of the top: walls 
 MIN_AREA = 2e-4
 EXTENT_PERCENTILE = 2  # footprint extents from the 2nd-98th percentile: ignores stray pixels
 MERGE_DISTANCE = 0.03  # m; same-label objects closer than this in two views are one object
-MASK_GROW = 4  # px added around named masks before looking for unnamed obstacles
-OBSTACLE = "object"  # label of an unnamed obstacle
+MASK_GROW = 4  # px at a mask's rim that may lie on the table (left unfilled)
 
 
 @dataclass(frozen=True)
 class Object3D:
     """One object on the table. World metres; yaw is the direction the gripper closes, rad."""
 
-    label: str  # the user's words, or OBSTACLE
+    label: str  # the user's words, or a suggested name for a clicked object
     prompt: str  # detector prompt that found it ("" for obstacles); used to look again
     kind: str  # "object" (graspable shape) or "flat" (saucer, mat: a place target only)
     x: float
@@ -69,7 +68,7 @@ def localize(detection: Detection2D, depth: np.ndarray, camera: Camera,
     if rows.min() == 0 or cols.min() == 0 or rows.max() == depth.shape[0] - 1 \
             or cols.max() == depth.shape[1] - 1:
         return None
-    points = camera.to_world(camera.back_project(depth))[rows, cols]
+    points = _filled(detection.pixels, camera.to_world(camera.back_project(depth)), camera)
     points = points[points[:, 2] > MIN_HEIGHT]  # mask fringe spilling onto the table
     if len(points) == 0:
         return None
@@ -98,29 +97,35 @@ def localize(detection: Detection2D, depth: np.ndarray, camera: Camera,
                     yaw, len(points))
 
 
-def obstacles(depth: np.ndarray, camera: Camera, named: list[np.ndarray],
-              hidden: np.ndarray | None = None,
-              ignore: list[tuple[float, float, float]] = ()) -> list[Object3D]:
-    """Unnamed objects: blobs standing on the table outside the `named` masks (pixel arrays).
+def _filled(pixels: np.ndarray, world: np.ndarray, camera: Camera) -> np.ndarray:
+    """World points of the mask `pixels`, gaps in the depth filled from inside the mask.
 
-    `hidden` (bool) marks pixels to skip, e.g. the robot's gripper.
+    Stereo depth leaves plain faces unmeasured (they read as table). The mask says they are
+    the object, so each such pixel, MASK_GROW px or more inside the mask, takes the height of
+    the nearest measured mask pixel, placed along its own camera ray. Pixels at the mask's
+    rim stay as measured: that is where a mask spills onto the table.
     """
-    mask = above_table(depth, camera)
-    if hidden is not None:
-        mask &= ~hidden
-    taken = np.zeros(depth.shape, np.uint8)
-    for pixels in named:
-        taken[pixels[:, 0], pixels[:, 1]] = 1
-    taken = cv2.dilate(taken, np.ones((2 * MASK_GROW + 1,) * 2, np.uint8))
-    found = [localize(Detection2D(OBSTACLE, pixels, 0.0, ""), depth, camera, ignore)
-             for pixels in blobs(mask & (taken == 0))]
-    return [obj for obj in found if obj is not None]
-
-
-def blobs(mask: np.ndarray) -> list[np.ndarray]:
-    """Pixels (N, 2 row, col) of each 4-connected region of a bool image."""
-    count, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=4)
-    return [np.argwhere(labels == index) for index in range(1, count)]
+    rows, cols = pixels[:, 0], pixels[:, 1]
+    points = world[rows, cols].copy()
+    measured = points[:, 2] > MIN_HEIGHT
+    if measured.all() or not measured.any():
+        return points
+    mask = np.zeros(world.shape[:2], np.uint8)
+    mask[rows, cols] = 1
+    inner = cv2.erode(mask, np.ones((2 * MASK_GROW + 1,) * 2, np.uint8))[rows, cols] > 0
+    gaps = inner & ~measured
+    if not gaps.any():
+        return points
+    sources = np.ones(world.shape[:2], np.uint8)
+    sources[rows[measured], cols[measured]] = 0
+    _, labels = cv2.distanceTransformWithLabels(sources, cv2.DIST_L2, 3,
+                                                labelType=cv2.DIST_LABEL_PIXEL)
+    zero_pixels = np.argwhere(sources == 0)  # label k: k-th measured pixel in raster order
+    nearest = zero_pixels[labels[rows[gaps], cols[gaps]] - 1]
+    heights = world[nearest[:, 0], nearest[:, 1], 2]
+    rays = world[rows[gaps], cols[gaps]] - camera.position  # through each gap pixel
+    points[gaps] = camera.position + rays * ((heights - camera.position[2]) / rays[:, 2])[:, None]
+    return points
 
 
 def merge_views(views: list[list[Object3D]]) -> list[Object3D]:
@@ -142,11 +147,6 @@ def merge_views(views: list[list[Object3D]]) -> list[Object3D]:
 def heights(depth: np.ndarray, camera: Camera) -> np.ndarray:
     """Height above the table (world z, m) of every pixel."""
     return camera.to_world(camera.back_project(depth))[..., 2]
-
-
-def above_table(depth: np.ndarray, camera: Camera) -> np.ndarray:
-    """Pixels more than MIN_HEIGHT above the table."""
-    return heights(depth, camera) > MIN_HEIGHT
 
 
 def _stand_on(found: list[Object3D]) -> list[Object3D]:

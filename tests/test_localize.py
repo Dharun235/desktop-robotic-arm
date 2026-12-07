@@ -83,11 +83,16 @@ class LocalizeTests(unittest.TestCase):
         self.assertEqual(found.kind, "flat")
         self.assertAlmostEqual(found.top, 0.01, places=3)
 
-    def test_obstacles_exclude_named_masks(self):
-        found = localize.obstacles(self.depth, CAMERA, [self.bar])
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0].label, localize.OBSTACLE)
-        self.assertGreater(found[0].x, 0)
+    def test_unmeasured_inside_mask_takes_nearest_height(self):
+        # a 40 px box 30 mm tall whose plain middle stereo left at table depth
+        box = lambda r, c: (abs(r - 100) < 20) & (abs(c - 100) < 20)  # noqa: E731
+        whole, (pixels,) = scene([(0.03, box)])
+        gappy = whole.copy()
+        gappy[88:112, 88:112] = 0.5
+        full, holed = measure("box", pixels, whole), measure("box", pixels, gappy)
+        self.assertAlmostEqual(holed.top, full.top, places=3)
+        self.assertAlmostEqual(holed.width, full.width, places=3)
+        self.assertEqual(holed.pixels, full.pixels)
 
     def test_ignore_disc_high_blob_and_image_edge(self):
         depth, (centre, high, edge) = scene([
@@ -98,13 +103,6 @@ class LocalizeTests(unittest.TestCase):
         self.assertIsNone(measure("a", centre, depth, [(0.0, 0.0, 0.05)]))
         self.assertIsNone(measure("b", high, depth))
         self.assertIsNone(measure("c", edge, depth))
-
-
-class BlobTests(unittest.TestCase):
-    def test_touching_diagonally_are_separate(self):
-        mask = np.zeros((5, 5), bool)
-        mask[0:2, 0:2] = mask[2:4, 2:4] = True
-        self.assertEqual(sorted(len(b) for b in localize.blobs(mask)), [4, 4])
 
 
 class MergeViewsTests(unittest.TestCase):

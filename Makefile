@@ -1,25 +1,20 @@
-.PHONY: lint test sim chess grippers tabletop dataflow fetch-resources
+.PHONY: image sim test lint fetch-resources
+
+IMAGE = desktop-arm-ros:jazzy
+RUN = docker run --rm -v "$(CURDIR)":/ws -v "$(HOME)/.cache/huggingface":/root/.cache/huggingface
+SCENE ?= tabletop
+
+image:
+	docker build -t $(IMAGE) -f ros/Dockerfile .
+
+sim:
+	$(RUN) -p 8765:8765 $(IMAGE) bash -lc "ros2 launch /ws/ros/sim.launch.py scene:=$(SCENE)"
+
+test:
+	$(RUN) $(IMAGE) python3 -m unittest discover -s tests -v
 
 lint:
 	ruff check .
-
-test:
-	python -m unittest discover -s tests -v
-
-sim:
-	python -m desktop_arm.block_demo --cell b2 --camera
-
-chess:
-	python -m desktop_arm.chess_sim --move e2e4
-
-grippers:
-	python -m desktop_arm.grippers
-
-tabletop:
-	python -m desktop_arm.tabletop
-
-dataflow:
-	dora run dataflow/tabletop.yml
 
 fetch-resources:
 	bash scripts/fetch_resources.sh

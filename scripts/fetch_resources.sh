@@ -25,24 +25,12 @@ for mesh in "${meshes[@]}" wrist_camera_so101_v1; do
 done
 printf 'Downloaded ParaFlex model (commit %s) to %s\n' "$pf_commit" "$pf_dir"
 
-# Robonine parallel gripper on SO-101 (CERN-OHL-P-2.0 hardware, Apache-2.0 code), pinned.
-# Only the URDF and collision meshes; chess/gripper sims convert the URDF in MuJoCo.
-rb_commit="42b4e72ffc3777820dc9d307787ade6a4e7b5bab"
-rb_base="https://raw.githubusercontent.com/roboninecom/SO-ARM100-101-102-Parallel-Gripper/$rb_commit/simulation/so_arm_101_description"
-rb_dir="$repo_root/resources/robonine"
-mkdir -p "$rb_dir/meshes"
-curl --fail --location --silent --show-error "$rb_base/urdf/so_101.urdf.xacro" -o "$rb_dir/so_101.urdf.xacro"
-for mesh in base_link link1_1 link2_1 link3_1 link4_1 link5_1 clamp_1 clamp_2; do
-  curl --fail --location --silent --show-error "$rb_base/meshes/collision/$mesh.stl" -o "$rb_dir/meshes/$mesh.stl"
-done
-printf 'Downloaded Robonine gripper model (commit %s) to %s\n' "$rb_commit" "$rb_dir"
-
 # Google Scanned Objects as MuJoCo models (kevinzakka/mujoco_scanned_objects, MIT; the scans
 # are CC-BY 4.0, Google). Sparse checkout, pinned, of every `asset` named in scenes/*.toml:
 # add an object to a scene, re-run this, and it is fetched.
 so_commit="6ff8d275cebfd5b47e49685e3cfbe64b20e49a3c"
 so_dir="$repo_root/resources/scanned_objects"
-so_models=($(sed -n 's/^asset *= *"\(.*\)".*/\1/p' "$repo_root"/scenes/*.toml | sort -u))
+so_models=($(sed -n 's/^asset *= *"\(.*\)".*/\1/p' "$repo_root"/scenes/*.toml | grep -vx box | sort -u))
 if [ ! -d "$so_dir/.git" ]; then
   git clone --quiet --filter=blob:none --no-checkout \
     https://github.com/kevinzakka/mujoco_scanned_objects.git "$so_dir"

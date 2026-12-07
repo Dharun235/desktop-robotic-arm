@@ -1,6 +1,6 @@
-"""Stage 1 (language): fill a `Task` from a typed instruction with a small extraction model.
+"""Step 2 (understand): fill a `Task` from a typed instruction with a small extraction model.
 
-    "put the red cube on the white plate"  ->  Task(place, "red cube", on, "white plate")
+    "put the red cube on the white plate"  ->  Task("red cube", on, "white plate")
 
 `TaskReader` runs GLiNER2 (fastino/gliner2-large-v1, Apache-2.0, CPU) locally. Each field
 of the task is described in one line (`FIELDS`); the model copies the matching words from
@@ -21,22 +21,20 @@ FIELDS = {"command": [
     "object::str::the thing the user wants to pick up or move",
     "destination::str::the reference object where it should be placed",
     "relation::[on|in|into|left|right|front|behind|beside|near|none]::str::where relative "
-    "to the destination; none = only pick up and hold",
+    "to the destination; none = not said",
 ]}
-# Model choice -> relation. Extra choices give the model the words people use; None = hold.
+# Model choice -> relation. Extra choices give the model the words people use; None = not said.
 RELATIONS = {"on": "on", "in": "on", "into": "on", "left": "left", "right": "right",
              "front": "front", "behind": "behind", "beside": "beside", "near": "beside",
              "none": None}
-PRONOUNS = ("it", "that", "this", "them")
 
 
 @dataclass(frozen=True)
 class Task:
-    """Instruction as words. relation None = pick and hold; target None = relative to itself."""
+    """Instruction as words: what to move and where. target None = relative to itself."""
 
-    action: str  # "pick" or "place"
     obj: str  # words naming the object, e.g. "red cube"
-    relation: str | None = None  # on, left, right, front, behind, beside
+    relation: str  # on, left, right, front, behind, beside
     target: str | None = None  # words naming the reference object
 
 
@@ -48,17 +46,15 @@ class TaskReader:
 
         self.model = GLiNER2.from_pretrained(model)
 
-    def read(self, text: str, previous: str | None = None) -> Task:
-        """Task for `text`; `previous` names the last object and resolves 'it'.
-
-        Raises ValueError when no object is found or 'it' has nothing to refer to.
-        """
+    def read(self, text: str) -> Task:
+        """Task for `text`. Raises ValueError when it names no object or no destination."""
         found = (self.model.extract_json(text, FIELDS).get("command") or [{}])[0]
+        obj = _words(found.get("object"), text)
         relation = RELATIONS.get(found.get("relation") or "none")
-        obj = _resolve(found.get("object"), previous, text)
+        if relation is None:
+            raise ValueError(f"where should the {obj} go? Say it, e.g. 'on the plate'")
         target = found.get("destination")
-        target = _resolve(target, previous, text) if target else None
-        return Task("pick" if relation is None else "place", obj, relation, target)
+        return Task(obj, relation, _words(target, text) if target else None)
 
     def rank(self, text: str, labels: list[str]) -> list[tuple[str, float]]:
         """Order detector `labels` by how well each names the object to move in `text`.
@@ -71,13 +67,9 @@ class TaskReader:
         return sorted(scored, key=lambda item: -item[1])
 
 
-def _resolve(words: str | None, previous: str | None, text: str) -> str:
-    """Object words with a pronoun replaced by `previous`; ValueError if there are none."""
+def _words(words: str | None, text: str) -> str:
+    """Cleaned object words; ValueError if there are none."""
     words = (words or "").strip().lower()
-    if words in PRONOUNS:
-        if previous is None:
-            raise ValueError(f"what is '{words}' in {text!r}? Name the object first")
-        return previous
     if not words:
         raise ValueError(f"which object? I found none in {text!r}")
     return words

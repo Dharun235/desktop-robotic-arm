@@ -1,18 +1,19 @@
 # Default tabletop scene: what stands on the table in front of the arm.
 #
 # Copy this file to make a new scene, then run it with
-#   python -m desktop_arm.tabletop --scene <file name without .toml>
-# (also `desktop_arm.web --scene`, and `SCENE=<name> dora run dataflow/tabletop.yml`).
+#   SCENE=<file name without .toml> make sim
 #
 # One [[object]] per thing on the table:
 #   name   body name, unique; free text, the robot never reads it (it finds objects by sight)
 #   asset  folder in resources/scanned_objects/models (`make fetch-resources`);
-#          `python -m desktop_arm.tabletop --assets` lists them with their sizes
+#          `python -m desktop_arm.scene --assets` lists them with their sizes
 #   scale  size factor; a toy must end up narrower than the 50 mm gripper opening on one side
 #   xy     position in m from the shoulder-pan axis: +x away from the arm, +y to its left.
 #          Reach is about 0.12-0.31 m; the survey camera sees |y| < 0.27 m.
 #   yaw    rad about z (optional, default 0)
 #   mass   kg (optional, default 0.03)
+# `asset = "box"` makes a plain block instead: add size = [x, y, z] in m and color = [r, g, b]
+# (0-1); see scenes/blocks.toml.
 # Objects under 20 mm tall (after scaling) are treated as dishes: things are put on them.
 # Sizes below are after scaling, x by y by z.
 

@@ -1,4 +1,4 @@
-"""Stage 2 (perception): find named objects in RGB images with YOLOE (open vocabulary).
+"""Step 3 (find): find named objects in RGB images with YOLOE (open vocabulary).
 
 Entry point `find`: is the object the user named present? A closed loop over prompts:
 
@@ -11,7 +11,7 @@ Entry point `find`: is the object the user named present? A closed loop over pro
 4. until a hit passes the check or the prompts run out, reporting each try.
 
 `Detection2D` keeps the user's words as label and records the prompt that matched.
-Depth, world geometry and unnamed obstacles are stage 3 (`localize`).
+Depth, world geometry and unnamed obstacles are step 4 (`localize`, `heightmap`).
 
 Measured on wrist-camera survey frames of scanned toys and dishes (YOLOE-26m, 960 px):
 descriptive phrases work, bare nouns often do not ("toy lion" found the lion in 3 of 3
@@ -30,9 +30,7 @@ suggests what it is. Measured on the same survey views, clicking each object's c
 17 object-view clicks measured within 10 mm (the misses were cut by the image edge or a
 10-pixel figure) at 180 ms; SAM2.1-tiny gave the same masks at 310 ms. Names come from
 SigLIP2 against YOLOE's vocabulary ("mountain lion", "bowl", "cartoon character"; the toy
-bus read as "eraser"): only shown to the user, never used to decide anything. The image
-embeddings behind them are: `tabletop.TabletopSim.segment` matches typed words against them
-(`Verifier.scores`) before trying any detector prompt. YOLOE's own
+bus read as "eraser"): only shown to the user, never used to decide anything. YOLOE's own
 prompt-free labels were unusable ("sloth" for the lion, "juggle" for the plumber figure).
 """
 
@@ -43,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-from desktop_arm.sim import RESOURCES
+from desktop_arm.paths import RESOURCES
 
 MODELS = RESOURCES / "models"  # weights and the text encoder are downloaded here on first use
 WEIGHTS = "yoloe-26m-seg.pt"  # AGPL-3.0 (Ultralytics)
@@ -282,8 +280,10 @@ def find(detector: Detector, verifier: Verifier, words: str, prompts: list[str],
     """
     hidden = hidden or [None] * len(views)
     for i, prompt in enumerate(prompts):
+        # every hit, not only the strongest: "android figure" scored the plumber figure 0.90
+        # (check 0.001) and the android 0.16 (check 0.118)
         hits = [(d, k) for k, (rgb, mask) in enumerate(zip(views, hidden, strict=True))
-                for d in detector.detect(rgb, [prompt], mask, label=words)]
+                for d in detector.detect(rgb, [prompt], mask, label=words, every=True)]
         checked = [(verifier.match(views[k], d.pixels, words), d, k)
                    for d, k in sorted(hits, key=lambda hit: -hit[0].score)]
         best = max(checked, key=lambda c: c[0], default=None)

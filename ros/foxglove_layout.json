@@ -1,0 +1,45 @@
+{
+  "configById": {
+    "3D!scene": {
+      "followTf": "world",
+      "scene": {"transforms": {"showLabel": false, "axisScale": 0.3}},
+      "cameraState": {
+        "distance": 1.0, "perspective": true, "phi": 50, "thetaOffset": 45,
+        "targetOffset": [0.25, 0, 0], "target": [0, 0, 0], "targetOrientation": [0, 0, 0, 1],
+        "fovy": 45, "near": 0.01, "far": 50
+      },
+      "topics": {
+        "/robot_description": {"visible": true},
+        "/scan": {"visible": true, "colorField": "rgb", "colorMode": "rgb", "pointSize": 2},
+        "/objects": {"visible": true}
+      },
+      "publish": {"type": "point", "pointTopic": "/clicked_point"}
+    },
+    "Image!survey": {"imageMode": {"imageTopic": "/survey/image"}},
+    "Image!wrist": {"imageMode": {"imageTopic": "/wrist_cam/image_raw"}},
+    "Publish!command": {
+      "topicName": "/command",
+      "datatype": "std_msgs/msg/String",
+      "buttonText": "Send",
+      "buttonTooltip": "what to move and where",
+      "value": "{\n  \"data\": \"put the toy lion on the orange saucer\"\n}"
+    },
+    "RawMessages!status": {"topicPath": "/status", "diffEnabled": false, "expansion": "all"}
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {"speed": 1},
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 55,
+    "first": "3D!scene",
+    "second": {
+      "direction": "column",
+      "splitPercentage": 40,
+      "first": {"direction": "row", "first": "Image!survey", "second": "Image!wrist",
+                "splitPercentage": 60},
+      "second": {"direction": "row", "first": "Publish!command", "second": "RawMessages!status",
+                 "splitPercentage": 45}
+    }
+  }
+}

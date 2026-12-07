@@ -1,9 +1,10 @@
-"""Stage 4 (TF): pinhole camera model and the camera -> world transform.
+"""Pinhole camera model and the camera -> world transform.
 
 A `Camera` follows the MuJoCo convention: it looks along its own -z, image columns grow along
 its +x and image rows grow along its -y. `back_project` turns a depth image into points in the
 camera frame; `to_world` applies the camera pose; `project` goes the other way, world point
--> pixel. The pose comes from the MuJoCo model (`sim.capture_rgbd`).
+-> pixel. The pose comes from the joint readings through the URDF (`arm_node`), or from
+MuJoCo in tests (`scene.capture`).
 """
 
 from dataclasses import dataclass

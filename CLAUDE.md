@@ -9,23 +9,22 @@ For people and coding agents alike. What the project does: [README.md](README.md
    polished part that is not wired in.
 2. **Measure, then change.** Never tune a constant you have not observed; every fix states
    the measurement that proved it.
-3. **Boring and explicit.** Plain functions, dataclasses, numpy. No frameworks, registries
-   or plugin systems. Helpers only when they remove real duplication.
+3. **Boring and explicit.** Plain functions, dataclasses, numpy. Helpers only when they
+   remove real duplication.
 4. **One source of truth.** Each constant, geometry fact or convention lives in one place.
 5. **Setup is data.** What stands on the table is `scenes/*.toml`; code never branches on
    an object or scene name. A new scene runs without code changes.
-6. **Sense, don't peek.** Decisions use only the wrist camera and grip load; MuJoCo ground
-   truth only scores.
+6. **Sense, don't peek.** Decisions use only the wrist camera; MuJoCo ground truth only
+   scores.
 7. **Delete freely.** Dead code, stale docs and plans for later are removed, not kept.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` runs them, `web.py` serves the page |
-| `src/desktop_arm/dataflow/` | dora-rs nodes, transport only; `dataflow/tabletop.yml` wires them |
+| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` chooses (no ROS), `arm_node.py` is the ROS node that moves with MoveIt |
+| `ros/` | the Docker image (ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove) and the launch file |
 | `scenes/` | tabletop scenes |
-| `sim/` | the block-demo arm |
 | `tests/` | `unittest`, one file per module |
 | `docs/` | how it works, demo media |
 | `resources/`, `logs/`, `captures/` | downloads, run logs, videos (git-ignored) |
@@ -38,9 +37,10 @@ For people and coding agents alike. What the project does: [README.md](README.md
 - Frozen dataclasses for results; no tuples of more than two fields.
 - No hidden global state: pass `model`, `data` explicitly. Seeded randomness only.
 - Fail loudly: `ValueError` / `FileNotFoundError` naming the bad value.
-- CLIs: `argparse` in `main() -> int`, run as `python -m desktop_arm.<module>`. Entry points
-  share options: `--scene` on CLIs, env `SCENE` on dataflow nodes.
-- Motion helpers expose a per-step hook so nodes, the web page or a recorder can watch.
+- CLIs: `argparse` in `main() -> int`, run as `python -m desktop_arm.<module>`; a scene is
+  chosen with `--scene` (the launch file: `scene:=`).
+- ROS code stays in `arm_node.py` and `ros/`; the other modules import no ROS, so they test
+  on the host too.
 
 ## Docstrings and comments
 
@@ -53,8 +53,8 @@ For people and coding agents alike. What the project does: [README.md](README.md
 
 ```sh
 make lint
-make test                                   # whole suite
-python -m unittest tests.test_tabletop -v   # one module
+make test                                   # whole suite, in the image
+python -m unittest tests.test_tabletop -v   # one module, on the host
 ```
 
 - New behaviour gets a test in the same change; sim tests assert measured outcomes.

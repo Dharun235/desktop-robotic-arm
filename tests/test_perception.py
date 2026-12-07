@@ -27,7 +27,7 @@ class FakeDetector:
     def __init__(self, works):
         self.works = works
 
-    def detect(self, rgb, names, hidden=None, label=None):
+    def detect(self, rgb, names, hidden=None, label=None, every=False):
         if names == [self.works] and rgb[0, 0, 0] == 1:
             return [perception.Detection2D(label, np.zeros((1, 2), int), 0.7, names[0])]
         return []

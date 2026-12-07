@@ -10,4 +10,4 @@ logs/
 MUJOCO_LOG.TXT
 .ruff_cache/
 uv.lock
-dataflow/out/
+core

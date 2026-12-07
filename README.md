@@ -1,75 +1,67 @@
 # Desktop Arm
 
-Tell a simulated robot arm what to do in plain words, and it does it: "put the toy lion on
-the orange saucer". SO-101 arm + ParaFlex gripper + one wrist camera, in MuJoCo, on a
-laptop. Small pretrained models read the command and find the objects; geometry and
-sensor checks do the rest. How: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+Say what to move and where, or click it, and a simulated robot arm picks it up and puts it
+there: "put the toy lion on the orange saucer". SO-101 arm + ParaFlex gripper + one wrist
+camera, simulated in MuJoCo, driven by MoveIt 2 through ros2_control, watched in Foxglove.
+Small pretrained models read the command and find the objects; stereo from the moving camera
+measures them. How: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+
+![the toy lion, put on the orange saucer by MoveIt](docs/media/lion_on_saucer.png)
 
 ## Install
 
-Python 3.11+, macOS or Linux, `ffmpeg` for videos.
+Docker (on a Mac: Colima, 6 CPUs and 10 GB RAM), and Python 3.11+ for the host tools.
 
 ```sh
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
 make fetch-resources        # arm model + scanned objects; AI models download on first run
+make image                  # ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove bridge
 ```
 
 ## Use it
 
-**Web page** (easiest): type a command, or click an object and then where it goes.
-**● Record** saves a video of the run to `captures/`.
-
 ```sh
-python -m desktop_arm.web   # open http://localhost:8000
+make sim                    # SCENE=animals make sim for another table
 ```
 
-![web page: typing a command, recording it](docs/media/web.gif)
+Open [Foxglove](https://app.foxglove.dev), connect to `ws://localhost:8765` and import the
+layout [`ros/foxglove_layout.json`](ros/foxglove_layout.json): the arm and the table scan in
+3D, the survey views with the chosen objects marked, the wrist camera, a box to type the
+command in, and the status lines. Or click: in the 3D panel, **Publish point** on an object,
+then on a dish or a bare spot.
 
-**Terminal**:
+| Topic | What |
+| --- | --- |
+| `/command` | in: what to move and where (`std_msgs/String`) |
+| `/clicked_point` | in: the object, then where it goes (`geometry_msgs/PointStamped`) |
+| `/status` | each step: survey, plan, each move, done, or why not |
+| `/survey/image` | the three survey views, own pixels darkened, chosen masks tinted |
+| `/scan` | the survey's stereo points in colour |
+| `/objects` | chosen objects, goal spot, obstacle columns, planned gripper poses |
+| `/wrist_cam/image_raw`, `/joint_states`, `/tf` | camera and joints, from the simulator |
+| `/mujoco_camera_plugin/side/color` | a fixed side view to watch (the arm never uses it) |
 
-```sh
-python -m desktop_arm.tabletop "put the toy lion on the orange saucer" "pick up the little plumber figure"
-python -m desktop_arm.tabletop                  # prompt; `look` lists what is on the table
-python -m desktop_arm.tabletop "..." --record captures/demo.mp4
-```
+`/status`, `/survey/image`, `/scan` and `/objects` keep their last message for late
+subscribers: `ros2 topic echo --qos-durability transient_local /status`.
 
-![the two commands above, recorded with --record](docs/media/cli.gif)
-
-**dora-rs dataflow + Rerun viewer** (3D view, cameras, plots):
-
-```sh
-make dataflow                                   # terminal 1
-python -m desktop_arm.dataflow.say "put the toy lion on the orange saucer"   # terminal 2
-```
+Every decision is also written to `logs/arm-<time>.log`.
 
 ## Change the table
 
 Scenes are small files in [`scenes/`](scenes/); the format is explained at the top of
-[`scenes/tabletop.toml`](scenes/tabletop.toml).
+[`scenes/tabletop.toml`](scenes/tabletop.toml). Any of the 1030
+[scanned objects](https://github.com/kevinzakka/mujoco_scanned_objects/tree/main/models) works.
 
 ```sh
-python -m desktop_arm.tabletop --assets          # objects you can use, with sizes
-cp scenes/tabletop.toml scenes/mine.toml         # edit asset, scale, xy
-make fetch-resources                             # fetches any new asset
-python -m desktop_arm.web --scene mine           # same for tabletop; SCENE=mine make dataflow
-```
-
-Any of the 1030 [scanned objects](https://github.com/kevinzakka/mujoco_scanned_objects/tree/main/models)
-works.
-
-## Other simulations
-
-```sh
-python -m desktop_arm.chess_sim --move e2e4      # one chess move
-python -m desktop_arm.grippers                   # ParaFlex vs Robonine vs suction cup
-python -m desktop_arm.block_demo --cell b2       # tiny arm, no downloads
+python -m desktop_arm.scene --assets            # objects you can use, with sizes
+cp scenes/tabletop.toml scenes/mine.toml        # edit asset, scale, xy
+make fetch-resources                            # fetches any new asset
+SCENE=mine make sim
 ```
 
 ## Develop
 
 ```sh
-make lint && make test      # ~3 min; tests needing downloads skip without them
+make lint && make test      # tests run in the image; those needing downloads skip without
 ```
 
 Rules for code and PRs: [CLAUDE.md](CLAUDE.md).

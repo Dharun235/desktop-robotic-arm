@@ -5,19 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "desktop-arm"
 version = "0.1.0"
-description = "MuJoCo simulation, planning and perception for a low-cost SO-101 desktop arm"
+description = "Type or click what to move and where; an SO-101 arm picks and places it"
 requires-python = ">=3.11"
 dependencies = ["mujoco>=3.3,<4", "numpy>=1.26,<3", "gliner2>=2.2,<3", "ultralytics>=8.4,<9",
-                "transformers>=5,<6"]
-
-[project.optional-dependencies]
-dataflow = ["dora-rs>=1.2,<2", "dora-rs-cli>=1.2,<2", "rerun-sdk>=0.45,<0.46", "pyarrow>=20"]
+                "transformers>=5,<6", "opencv-python-headless>=4.9,<5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-desktop_arm = ["web.html"]
 
 [tool.ruff]
 line-length = 100

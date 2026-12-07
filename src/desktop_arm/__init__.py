@@ -1,4 +1,4 @@
-"""Desktop arm: MuJoCo simulation, planning and perception for a low-cost SO-101 arm."""
+"""Desktop arm: say or click what to move and where; an SO-101 arm picks and places it."""
 
 import logging
 

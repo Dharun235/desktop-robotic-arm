@@ -1,124 +1,119 @@
 # How it works
 
 ```text
-"put the lion on the saucer"
- 1 understand  language.py    GLiNER2 copies the object words, the relation, the target words
- 2 find        tabletop.py    depth segments named by SigLIP2; else YOLOE prompts checked by SigLIP2
-               perception.py  (or a click: MobileSAM masks the clicked object)
- 3 measure     localize.py    depth → world points: position, height, footprint; flat = dish
- 4 frames      frames.py      camera → world
- 5 decide      grounding.py   goal on / next to the target; refuses flat, too wide, occupied, out of view
- 6 plan        planning.py    grasp across the narrow side, carry height, IK per waypoint
- 7 move        sim.py         smooth joint motion
- 8 check       monitor.py     wrist camera at hover, grip load, drop watch, re-look; retry up to 3x
+ros2 launch ros/sim.launch.py
+  mujoco_ros2_control   MuJoCo physics (scene.xml from scene.py) behind ros2_control:
+                        joint states, arm trajectory controller, jaw command, wrist camera
+  robot_state_publisher URDF from robot_description.py (generated from the same MJCF)
+  foxglove_bridge       everything to Foxglove on ws://localhost:8765
+  arm_node.py           the steps below, MoveIt 2 (MoveItPy) for every motion
+
+"put the lion on the saucer"   or two clicks in Foxglove's 3D panel
+ 1 survey      arm_node.py    MoveIt moves the wrist camera over the table; stereo.py depth
+ 2 understand  language.py    GLiNER2 copies the object words, the relation, the target words
+ 3 find        perception.py  YOLOE masks for the typed words, each checked by SigLIP2
+                              (or a click: MobileSAM masks the clicked object)
+ 4 measure     localize.py    named masks → position, height, footprint; flat = dish
+               heightmap.py   everything else: a height map of the table
+ 5 decide      grounding.py   goal on / next to the target; refuses flat, too wide, occupied
+ 6 grasp       grasp.py       grasp across the narrow side, grip and carry heights, tcp poses
+ 7 move        arm_node.py    pick_ik solves each pose, MoveIt checks collisions with the
+                              robot, table, riser and height map, OMPL plans, ros2_control runs
 ```
+
+One job is one object and one destination. The plan is made from one survey and run as
+planned: nothing re-aims or retries. `tabletop.py` holds steps 2-5 and needs no ROS.
 
 Rules the code keeps:
 
-- Decisions use only the wrist camera (RGB-D) and the gripper load. MuJoCo ground truth only
-  scores the result. The `side` camera is for videos.
+- Decisions use only the wrist camera's colour images and the joint readings. The `side`
+  camera is for watching.
 - Nothing depends on the scene: objects come from `scenes/*.toml` and are found by sight.
-- Stages talk through typed outputs (`Task`, `Detection2D`, `Object3D`, `Goal`, `Waypoint`,
-  `CommandResult`); pixels never reach motion code; everything after stage 4 is world frame,
-  metres (z up, arm facing +x).
+- Everything after step 4 is in the world frame (MuJoCo's world = the URDF root `world`),
+  metres, z up, the arm facing +x.
 
 ## Finding objects
 
 The arm looks from a survey pose (camera 0.33 m above the table, gripper closed) at three pan
-angles, covering |y| < 0.27 m. Its own pixels are masked.
+angles, covering |y| < 0.27 m. Its own pixels (fins, gripper) are masked: the robot draws
+its model (arm on its riser at the table, nothing on the table) at its joint readings, as a
+real robot would draw its URDF. At the survey views this differs from MuJoCo's own labelling
+by 0-7 of ~170 000 pixels.
 
-1. **Segments first.** Everything more than 1.5 mm above the table is split into blobs (a toy
-   standing on a dish is split off). Each blob is measured, embedded once by SigLIP2 and
-   named from YOLOE's vocabulary. The names shown on the web page are only labels: typed words
-   are matched against the image embeddings.
-2. **Prompts as fallback.** YOLOE is prompted with the user's words, then with vocabulary
-   labels GLiNER2 ranks; each hit must pass the SigLIP2 check (score ≥ 0.03). Two equally
-   good matches → it asks "which?".
+**Depth without a depth sensor.** At every look the arm takes a picture, turns its base a
+little each way (camera shift 8.4 % of its height: 28 mm at the survey pose) and takes two
+more. The joint angles give each camera pose, so each pair is calibrated stereo: OpenCV
+rectifies it and matches it (SGBM). A height is kept only where both pairs agree within 3 mm;
+the rest is the table. Plain faces match only near their edges and texture.
+
+| Depth, survey views vs true depth | blocks | default scene |
+| --- | --- | --- |
+| object pixels measured | 49 % | 76 % |
+| median height error | 0.8 mm | 1.1 mm |
+| table pixels read > 1.5 mm high | 0.22 % | 0.86 % |
+
+A monocular depth model (Depth Anything V2 Small, scaled to the table) was 15-29 mm off.
+
+**Naming.** YOLOE is prompted with the user's words, then with vocabulary labels GLiNER2
+ranks; every hit must pass the SigLIP2 check (score ≥ 0.03). For a dish, what stands on it is
+painted over first (a lion on the saucer dropped "orange saucer" from 0.73 to 0.13; painted,
+0.68). Two good matches of the same kind (both dishes or both objects) → it asks "which?".
+A click instead: MobileSAM masks the clicked object.
+
+**Locating.** Depth inside the mask gives the world points: position, top, footprint. Mask
+pixels stereo did not measure take the height of the nearest measured one in the mask.
+
+**Everything else is heights.** Planning needs where things stand and how high, not what
+they are: the survey depth becomes a height map of 4 mm cells (median per cell, highest of the
+views). A goal is refused when a cell in the object's footprint (plus 6 mm) stands more than
+5 mm above the table or a stacked-on top, or, in a dish, more than 20 mm; the carry height
+clears the highest cell along the path. Measured: no table cell above 0 mm, saucer floors
+6-7 mm and rims 13 mm, toys 36-48 mm.
 
 | Measured (M2, default scene) | |
 | --- | --- |
 | understanding a command | 62/65 test commands right, 230 ms |
-| segment + name the table | 1.5–3 s for 3 views |
-| find lion, plumber figure, bus | 0.06 s via segments, 12.4 s via YOLOE prompts |
 
-## Moving and checking
+## Moving
 
-At the hover pose the wrist camera looks again and re-aims if the object is more than 3 mm
-off. After lifting, the grip load must show a grip (threshold 0.05; empty 0.02). A load
-drop while carrying stops the motion. After placing, a fresh survey must see the object at
-the goal. Any failure: open, park, look again, re-plan; up to 3 attempts.
+`grasp.py` gives the tcp poses: above the object, at the grip height, at the carry height;
+then above the goal, at the place height, above again. Approach is straight down or leaned in
+the arm's plane (a 5-joint arm cannot lean sideways); the first orientation that pick_ik
+solves for every pose, without collision, is used. The place keeps the pick's orientation,
+turned only about the pan axis, so the object lands standing as it stood; a spot that needs
+another lean is refused before the arm moves. MoveIt then plans each move (OMPL
+RRTConnect, time-optimal timing) and `arm_controller` runs it; the jaw is a position command
+in metres on `gripper_controller`.
 
-## Results
+What MoveIt avoids: the arm itself (pairs never touching in 10 000 sampled poses skipped),
+the table and riser (in the URDF), and the height map pooled into 1 cm columns. The object to
+move is its own box the gripper may touch; after the grasp it rides on the gripper.
 
-| Command (2026-12-06) | Result |
+| Run in ROS (2026-12-07, M2, Docker, CPU) | |
 | --- | --- |
-| put the toy lion on the orange saucer | PASS, 4.3 mm |
-| put the android figure on the orange saucer | PASS, 5.7 mm |
-| pick up the little plumber figure | PASS |
-| put the little plumber figure on the orange saucer (lion already on it) | refused: the lion is in the way |
-| pick up the brown saucer | asks which: both saucers match |
-| pick up the teddy bear | refused: not found |
-| `--scene animals`: put the squirrel on the turquoise plate | PASS, 4.2 mm |
-| `--scene animals`: pick up the panda figure | PASS |
-| clicked lion → clicked saucer; clicked figure → table spot (web page) | PASS 4.3 mm; PASS 3.0 mm |
-
-Limits: bare nouns often find nothing ("bus"; "toy bus" works); picking a toy back out of a
-dish fails (the jaws press the rim); touching objects merge into one blob at hover; reach is
-about 0.31 m from the pan axis.
-
-## Dataflow (dora-rs + Rerun)
-
-```text
-say ── command ──► arm ── joints, qpos, wrist_image, survey_image, segments, table ──► viewer (Rerun)
- ▲                  │  ── measured, goal, stage, result ─────────────────────────────►
- └─ stage, result ──┘
-```
-
-`arm` runs `TabletopSim`, `viewer` logs to Rerun, `say` is a dynamic node that sends one
-command (exit 0 pass, 1 fail or refused, 2 timeout). Nodes are transport only; message
-formats are in `src/desktop_arm/dataflow/messages.py`. Env: `SCENE=<name>`, `REALTIME=0`
-(physics as fast as possible), `RERUN_SAVE=run.rrd` (record instead of opening the viewer;
-`rerun run.rrd` replays). One `daemon failed to receive finished signal` error at start-up,
-before any `say` joins, is harmless.
+| put the toy lion on the orange saucer | placed upright on the saucer |
+| survey (3 views x 3 pictures) | 29-45 s |
+| reading and finding the objects | about 3 min on the container's CPU |
 
 ## Logs
 
-Every run writes `logs/<tabletop|web|dora>-<time>.log`, one line per decision:
+Every run of `arm_node` writes `logs/arm-<time>.log`, one line per decision:
 
 ```text
-segments for 'toy lion': best 0.193 (lion), elsewhere 0.003
-goal: move the toy lion on the orange saucer, place at (0.229, 0.163) on a 5 mm support
-align: wrist camera sees the toy lion 3.9 mm off
-result: PASS move the toy lion on the orange saucer: ... error=4.3 mm ...
+find 'toy lion': tried toy lion; accepted 'toy lion' in view 1 (match 0.244)
+goal: move the toy lion on the orange saucer, place at (0.229, 0.162) on a 6 mm support
 ```
-
-## Other simulations
-
-**Chess** (`chess_sim`): one move from a FEN with the ParaFlex on a 100 mm riser. Pass = both
-fins touch, lift > 10 mm, piece upright, error < 6 mm, no other piece moved > 3 mm. All 40
-opening pawn and knight moves for both sides and 10 bishop/queen/king moves pass.
-
-**Grippers** (`grippers`): pick, lift 50 mm, carry 100 mm, place.
-
-| Object | ParaFlex (50 mm, soft fins) | Robonine (75 mm, hard) | Suction cup (30 mm) |
-| --- | --- | --- | --- |
-| chess pawn, king | pass | pass | n/a: no flat top |
-| pen, lying | pass | fail: pivots 39° | n/a |
-| 40 mm cube, tea box | pass | pass | pass |
-| soda can 66 mm | too wide | pass | pass |
-| book, card | too wide | too wide / too thin | pass |
-
-**Block demo** (`block_demo`): a small hand-written arm (`sim/scene.xml`), no downloads; CI
-runs it. Pass = block lifted > 75 mm, back on the desk, < 18 mm from the cell centre.
 
 ## Models and assets
 
 | What | Licence |
 | --- | --- |
 | SO-101 + [ParaFlex](https://github.com/FrederikHasecke/paraflex-gripper) MJCF | Apache-2.0 |
-| [Robonine gripper](https://github.com/roboninecom/SO-ARM100-101-102-Parallel-Gripper) URDF | CERN-OHL-P-2.0 / Apache-2.0 |
 | [Scanned objects](https://github.com/kevinzakka/mujoco_scanned_objects) | MIT; scans CC-BY 4.0 (Google) |
 | GLiNER2-large, SigLIP2-base-384, MobileSAM | Apache-2.0 |
 | YOLOE-26m (Ultralytics) | AGPL-3.0 |
+| MoveIt 2, pick_ik | BSD-3-Clause |
+| mujoco_ros2_control, ros2_control | Apache-2.0 |
+| foxglove_bridge | MIT |
 
 Research behind the choices: `reports/`.
