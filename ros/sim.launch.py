@@ -49,8 +49,7 @@ def _nodes(context) -> list:
         Node(package="foxglove_bridge", executable="foxglove_bridge", output="both",
              parameters=[{**sim_time, "port": FOXGLOVE_PORT, "address": "0.0.0.0",
                           "asset_uri_allowlist": [r"^file:///ws/resources/.*\.stl$"]}]),
-        # MoveItPy aborts at start-up in about half the starts ("qos_overrides./clock...
-        # could not be set", 1 of 2 on 2026-12-07) when given simulation time: start again.
+        # A crash must not end the session: start the node again.
         ExecuteProcess(cmd=["python3", "-m", "desktop_arm.arm_node"], output="both",
                        respawn=True, respawn_delay=2.0),
     ]

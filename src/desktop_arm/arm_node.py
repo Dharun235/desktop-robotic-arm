@@ -30,6 +30,7 @@ import logging
 import os
 import queue
 import sys
+import tempfile
 import time
 
 import mujoco
@@ -37,6 +38,7 @@ import numpy as np
 import py_trees
 import py_trees_ros
 import rclpy
+import yaml
 from geometry_msgs.msg import Point, PointStamped, Pose
 from moveit.core.robot_state import RobotState
 from moveit.planning import MoveItPy
@@ -463,7 +465,10 @@ def main() -> int:
     print(f"log: {runlog.start('arm')}", flush=True)
     rclpy.init()
     node = ArmNode()
-    robot = MoveItPy(node_name="moveit", config_dict=ros_config.moveit())
+    params = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
+    yaml.safe_dump(ros_config.moveit_params(), params)
+    params.close()
+    robot = MoveItPy(node_name=ros_config.MOVEIT_NODE, launch_params_filepaths=[params.name])
     tree = py_trees_ros.trees.BehaviourTree(tasks.build(Worker(node, robot), tasks.Memory()))
     tree.setup(node=node, timeout=TREE_SETUP_SECONDS)
     shown = [""]

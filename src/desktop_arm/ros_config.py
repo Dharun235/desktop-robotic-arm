@@ -12,6 +12,7 @@ SRDF = DESCRIPTION / "so101_paraflex.srdf"
 UPDATE_RATE = 100  # Hz, controller loop; the mujoco_ros2_control demos run at 100
 # Not measured on the servos yet: TOTG needs some limit to time the path.
 ACCELERATION = 10.0  # rad/s^2
+MOVEIT_NODE = "moveit"
 ARM_CONTROLLER = "arm_controller"
 GRIPPER_CONTROLLER = "gripper_controller"
 
@@ -76,5 +77,17 @@ def moveit() -> dict:
             ARM_CONTROLLER: {"type": "FollowJointTrajectory",
                              "action_ns": "follow_joint_trajectory", "default": True,
                              "joints": list(scene.ARM_JOINTS)}},
-        "use_sim_time": True,
     }
+
+
+def moveit_params() -> dict:
+    """MoveItPy's parameter file: `moveit()` for its node, simulation time for every node.
+
+    MoveIt makes more nodes than the one named (moveit_simple_controller_manager among them)
+    and switches them to simulation time after they start; rclcpp then subscribes to /clock
+    from a callback and aborts ("qos_overrides./clock.subscription.durability could not be
+    set", moveit/moveit2#2940): 5 of 5 starts on 2026-12-08. Given from the start, the
+    switch is no change.
+    """
+    return {MOVEIT_NODE: {"ros__parameters": moveit()},
+            "/**": {"ros__parameters": {"use_sim_time": True}}}

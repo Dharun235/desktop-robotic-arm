@@ -16,8 +16,13 @@ class RosConfigTests(unittest.TestCase):
         config = ros_config.moveit()
         manager = config["moveit_simple_controller_manager"]
         self.assertEqual(manager["controller_names"], [ros_config.ARM_CONTROLLER])
-        self.assertTrue(config["use_sim_time"])
         self.assertIn("<ros2_control", config["robot_description"])
+
+    @unittest.skipUnless(ros_config.URDF.exists(), "run python -m desktop_arm.robot_description")
+    def test_every_moveit_node_starts_on_simulation_time(self):
+        params = ros_config.moveit_params()
+        self.assertEqual(params["/**"]["ros__parameters"], {"use_sim_time": True})
+        self.assertEqual(params[ros_config.MOVEIT_NODE]["ros__parameters"], ros_config.moveit())
 
 
 if __name__ == "__main__":
