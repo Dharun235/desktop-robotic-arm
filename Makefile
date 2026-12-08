@@ -1,20 +1,24 @@
-.PHONY: image sim test lint fetch-resources
+.PHONY: image chooser sim test lint fetch-resources
 
 IMAGE = desktop-arm-ros:jazzy
-RUN = docker run --rm -v "$(CURDIR)":/ws -v "$(HOME)/.cache/huggingface":/root/.cache/huggingface
+PYTHON ?= .venv/bin/python
 SCENE ?= tabletop
 
 image:
 	docker build -t $(IMAGE) -f ros/Dockerfile .
 
+chooser:
+	$(PYTHON) -m desktop_arm.chooser
+
 sim:
-	$(RUN) -p 8765:8765 $(IMAGE) bash -lc "ros2 launch /ws/ros/sim.launch.py scene:=$(SCENE)"
+	docker run --rm -v "$(CURDIR)":/ws -p 8765:8765 $(IMAGE) \
+		bash -lc "ros2 launch /ws/ros/sim.launch.py scene:=$(SCENE)"
 
 test:
-	$(RUN) $(IMAGE) python3 -m unittest discover -s tests -v
+	$(PYTHON) -m unittest discover -s tests -v
 
 lint:
-	ruff check .
+	$(PYTHON) -m ruff check .
 
 fetch-resources:
 	bash scripts/fetch_resources.sh

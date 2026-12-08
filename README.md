@@ -11,9 +11,11 @@ and places it, then surveys the table again (sped up)](docs/media/demo.gif)
 
 ## Install
 
-Docker (on a Mac: Colima, 6 CPUs and 10 GB RAM), and Python 3.11+ for the host tools.
+Python 3.11+ on this computer for the models, and Docker for the ROS side only (on a Mac:
+Colima, 6 CPUs and 4 GB RAM).
 
 ```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 make fetch-resources        # arm model + scanned objects; AI models download on first run
 make image                  # ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove bridge
 ```
@@ -21,8 +23,13 @@ make image                  # ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglo
 ## Use it
 
 ```sh
-make sim                    # SCENE=animals make sim for another table
+make chooser                # on this computer: the models, on the GPU where there is one
+make sim                    # in Docker, another terminal: SCENE=animals make sim for another table
 ```
+
+The choosing (reading the command, finding and measuring the objects) runs natively in
+`make chooser`, a local HTTP API on 127.0.0.1:8766; the ROS node in Docker calls it and only
+moves the arm.
 
 Open [Foxglove](https://app.foxglove.dev), connect to `ws://localhost:8765` and import the
 layout [`ros/foxglove_layout.json`](ros/foxglove_layout.json): the arm and the table scan in
@@ -44,7 +51,7 @@ then on a dish or a bare spot.
 `/status`, `/survey/image`, `/scan` and `/objects` keep their last message for late
 subscribers: `ros2 topic echo --qos-durability transient_local /status`.
 
-Every decision is also written to `logs/arm-<time>.log`.
+Every decision is also written to `logs/arm-<time>.log` and `logs/chooser-<time>.log`.
 
 ## Change the table
 

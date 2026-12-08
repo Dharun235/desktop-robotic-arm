@@ -17,6 +17,11 @@ from launch_ros.actions import Node
 from desktop_arm import robot_description, ros_config, scene
 
 FOXGLOVE_PORT = 8765
+# The cameras render in software (llvmpipe: no GPU in the container): at 5 Hz on every core
+# they took ~3.5 of 6 CPUs even while idle. At 1 Hz on 2 threads a survey took 29 s instead
+# of 53 s (2026-12-07); pictures are only needed while surveying.
+CAMERA_RATE = 1.0  # Hz
+RENDER_THREADS = "2"
 
 
 def _nodes(context) -> list:
@@ -36,7 +41,10 @@ def _nodes(context) -> list:
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              parameters=[description], output="both"),
         Node(package="mujoco_ros2_control", executable="ros2_control_node",
-             parameters=[sim_time, controllers.name], output="both", on_exit=Shutdown()),
+             parameters=[sim_time, controllers.name,
+                         {"mujoco_plugins.mujoco_camera_plugin.camera_publish_rate": CAMERA_RATE}],
+             additional_env={"LP_NUM_THREADS": RENDER_THREADS}, output="both",
+             on_exit=Shutdown()),
         *spawners,
         Node(package="foxglove_bridge", executable="foxglove_bridge", output="both",
              parameters=[{**sim_time, "port": FOXGLOVE_PORT, "address": "0.0.0.0",

@@ -16,7 +16,8 @@ Outputs, for watching and debugging (ros/foxglove_layout.json shows them all):
   spot, the obstacle columns MoveIt avoids, and the gripper poses it will go through
 
 The only sensors are the wrist camera's colour images (/wrist_cam/image_raw) and the joint
-readings (/joint_states): `tabletop` chooses, `grasp` picks the gripper poses, MoveIt solves
+readings (/joint_states). The choosing runs outside Docker, in `chooser` (start it first:
+make chooser); here `grasp` picks the gripper poses, MoveIt solves
 them (pick_ik), checks collisions against the robot, table, riser and the surveyed height
 map, plans (OMPL) and executes through ros2_control. Open loop: each motion runs to its end.
 
@@ -30,7 +31,6 @@ import sys
 import threading
 import time
 
-import cv2
 import mujoco
 import numpy as np
 import rclpy
@@ -49,9 +49,10 @@ from std_msgs.msg import ColorRGBA, Float64MultiArray, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from desktop_arm import grasp, heightmap, localize, paraflex, ros_config, runlog, scene, stereo
+from desktop_arm.chooser import Client
 from desktop_arm.frames import Camera
 from desktop_arm.grounding import Goal
-from desktop_arm.tabletop import SURVEY, SURVEY_PANS, Tabletop, view
+from desktop_arm.tabletop import SURVEY, SURVEY_PANS
 
 log = logging.getLogger(__name__)
 
@@ -66,9 +67,6 @@ SETTLE_SECONDS = 0.3  # sim s after a motion before a picture: the arm stops swa
 OBSTACLE_CELL = 0.01  # m; height-map cells are pooled into columns this wide for MoveIt
 LIFT = 0.002  # m; boxes start this far above what they stand on, else MoveIt counts the
 # touch as a collision with the table
-CLOUD_STRIDE = 4  # every 4th pixel each way of a survey view goes into /scan
-IMAGE_STRIDE = 3  # /survey/image shows each 960 px view at 320 px
-TINT = np.array([60, 220, 90])  # chosen objects' masks in /survey/image
 # /status, /scan, /survey/image and /objects change once per job: keep the last message for
 # subscribers that join later (Foxglove opened after the survey, `ros2 topic echo`)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -133,24 +131,25 @@ class Worker:
         self.monitor = robot.get_planning_scene_monitor()
         with self.monitor.read_only() as planning:
             self.pan_xy = planning.current_state.get_global_link_transform("shoulder")[:2, 3]
-        self.table = Tabletop(self.pan_xy)
+        self.chooser = Client()
+        self.hmap: heightmap.HeightMap | None = None  # from the last survey
         self.own = scene.OwnBody()
-        self.picked = None  # first click: the object to move
 
     def run(self) -> None:
         """Survey, then serve jobs forever."""
         while self.node.info is None or len(self.node.joints) < len(scene.ARM_JOINTS):
             time.sleep(0.1)
-        self.node.say("loading models (about 25 s)")
-        self.table.load_models()
+        self.chooser.wait(lambda: self.node.say(
+            f"waiting for the chooser at {self.chooser.url}: run `make chooser` on this computer"))
         self._survey()
         while rclpy.ok():
             kind, value = self.node.jobs.get()
             try:
                 if kind == "say":
-                    # reading and finding take about a minute on CPU: say it was heard
-                    self.node.say(f"reading: {value}")
-                    self._carry_out(self.table.plan(value))
+                    self.node.say(f"reading: {value}")  # finding takes a while: say it was heard
+                    reply = self.chooser.command(value)
+                    self._publish_image(reply["image"])
+                    self._carry_out(reply["goal"])
                 else:
                     self._click(value)
             except ValueError as error:
@@ -162,28 +161,18 @@ class Worker:
 
     def _click(self, point: Point) -> None:
         """First click picks the object, the next its destination; then it is carried out."""
-        if self.picked is None:
-            chosen = self.table.select_at((point.x, point.y))
-            if chosen is None:
-                raise ValueError("that is bare table; click an object first")
-            self.picked = chosen[0]
-            self._show([self.picked], None)
-            self._publish_views([(*self.table.clicked[self.picked], self.picked.label)])
-            self.node.say(f"picked the {', '.join(chosen[1][:3])}: now click a dish or a spot")
+        reply = self.chooser.click((point.x, point.y))
+        self._publish_image(reply["image"])
+        if reply["goal"] is not None:
+            self._carry_out(reply["goal"])
             return
-        target = self.table.select_at((point.x, point.y))
-        obj, self.picked = self.picked, None
-        if target is None:
-            goal = self.table.plan_clicked(obj, None, (point.x, point.y))
-        else:
-            goal = self.table.plan_clicked(obj, target[0], None)
-        self._carry_out(goal)
+        self._show([reply["picked"]], None)
+        self.node.say(f"picked the {', '.join(reply['names'])}: now click a dish or a spot")
 
     def _carry_out(self, goal: Goal) -> None:
         """Solve every pose of `goal` first (ValueError before moving), then run them."""
         self.node.say(f"plan: {goal.summary}")
-        plan = grasp.plan(goal, self.table.hmap)
-        self._publish_views(self.table.marked)
+        plan = grasp.plan(goal, self.hmap)
         columns = self._obstacles(goal)
         self._show([goal.obj], goal, columns)
         pick = self._solve(plan.pick)
@@ -207,7 +196,7 @@ class Worker:
         """Sweep the wrist camera over the table and take stereo views; publish the scan."""
         self.node.say("surveying the table")
         self._jaw(0.0)  # closed: the fins stay compact and out of view
-        views = []
+        pictures = []
         for pan in SURVEY_PANS:
             pose = SURVEY.copy()
             pose[0] = pan
@@ -220,10 +209,11 @@ class Worker:
                 turned[0] += side
                 self._move(turned, "stereo")
                 others.append(self._picture())
-            views.append(view(first, others))
-        self.table.survey(views)
-        self._publish_scan()
-        self._publish_views([])
+            pictures.append((first, others))
+        reply = self.chooser.survey(self.pan_xy, pictures)
+        self.hmap = reply["hmap"]
+        self.node.scan.publish(_cloud(reply["xyz"], reply["rgb"], self.node.now()))
+        self._publish_image(reply["image"])
         self._show([], None)  # the last job's markers no longer match the table
         self._move(scene.PARK, "park")
         self.node.say("ready: type in /command or click an object in the 3D view")
@@ -313,7 +303,7 @@ class Worker:
         one flat box there, so the object's box may sink into a dish's rim columns. Returns
         the columns given, (x, y) and top.
         """
-        hmap = self.table.hmap
+        hmap = self.hmap
         obj = goal.obj
         radius = obj.size / 2 + grasp.PATH_MARGIN
         skip = hmap.disc((obj.x, obj.y), radius) | hmap.disc(goal.place_xy, radius)
@@ -347,35 +337,10 @@ class Worker:
             if not holding:
                 planning.remove_all_collision_objects()
 
-    def _publish_scan(self) -> None:
-        """Publish the survey's stereo points, in colour, as one cloud in the world frame."""
-        points, colours = [], []
-        for shown in self.table.views:
-            keep = ~shown.robot[::CLOUD_STRIDE, ::CLOUD_STRIDE]
-            world = shown.camera.to_world(shown.camera.back_project(shown.depth))
-            points.append(world[::CLOUD_STRIDE, ::CLOUD_STRIDE][keep])
-            colours.append(shown.rgb[::CLOUD_STRIDE, ::CLOUD_STRIDE][keep])
-        xyz, rgb = np.concatenate(points).astype(np.float32), np.concatenate(colours)
-        finite = np.isfinite(xyz).all(axis=1)
-        self.node.scan.publish(_cloud(xyz[finite], rgb[finite], self.node.now()))
-
-    def _publish_views(self, marked: list[tuple[int, np.ndarray, str]]) -> None:
-        """Publish the survey views side by side, `marked` (view, mask, label) tinted."""
-        tiles = []
-        for index, shown in enumerate(self.table.views):
-            tile = shown.rgb.astype(np.float32)
-            tile[shown.robot] *= 0.35
-            for at, pixels, label in marked:
-                if at != index:
-                    continue
-                rows, cols = pixels[:, 0], pixels[:, 1]
-                tile[rows, cols] = 0.4 * tile[rows, cols] + 0.6 * TINT
-                cv2.putText(tile, label, (int(cols.min()), max(int(rows.min()) - 8, 30)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.6, (255, 255, 255), 3)
-            tiles.append(tile[::IMAGE_STRIDE, ::IMAGE_STRIDE].astype(np.uint8))
-        mosaic = np.ascontiguousarray(np.concatenate(tiles, axis=1))
-        msg = Image(height=mosaic.shape[0], width=mosaic.shape[1], encoding="rgb8",
-                    step=3 * mosaic.shape[1], data=mosaic.tobytes())
+    def _publish_image(self, rgb: np.ndarray) -> None:
+        """Publish the chooser's picture of the survey views on /survey/image."""
+        msg = Image(height=rgb.shape[0], width=rgb.shape[1], encoding="rgb8",
+                    step=3 * rgb.shape[1], data=rgb.tobytes())
         msg.header.frame_id, msg.header.stamp = OPTICAL, self.node.now().to_msg()
         self.node.survey_image.publish(msg)
 

@@ -1,12 +1,16 @@
 # How it works
 
 ```text
-ros2 launch ros/sim.launch.py
+python -m desktop_arm.chooser  (this computer, not Docker)
+  chooser.py            steps 2-5 behind a local HTTP API; PyTorch uses the GPU (MPS)
+
+ros2 launch ros/sim.launch.py  (Docker)
   mujoco_ros2_control   MuJoCo physics (scene.xml from scene.py) behind ros2_control:
                         joint states, arm trajectory controller, jaw command, wrist camera
   robot_state_publisher URDF from robot_description.py (generated from the same MJCF)
   foxglove_bridge       everything to Foxglove on ws://localhost:8765
-  arm_node.py           the steps below, MoveIt 2 (MoveItPy) for every motion
+  arm_node.py           steps 1, 6 and 7, MoveIt 2 (MoveItPy) for every motion; asks
+                        the chooser for steps 2-5
 
 "put the lion on the saucer"   or two clicks in Foxglove's 3D panel
  1 survey      arm_node.py    MoveIt moves the wrist camera over the table; stereo.py depth
@@ -22,7 +26,9 @@ ros2 launch ros/sim.launch.py
 ```
 
 One job is one object and one destination. The plan is made from one survey and run as
-planned: nothing re-aims or retries. `tabletop.py` holds steps 2-5 and needs no ROS.
+planned: nothing re-aims or retries. `tabletop.py` holds steps 2-5 and needs no ROS;
+`chooser.py` serves it to the node (JSON, arrays as .npy) so the models run outside Docker,
+where a Mac's GPU is reachable.
 
 Rules the code keeps:
 
@@ -89,11 +95,16 @@ What MoveIt avoids: the arm itself (pairs never touching in 10 000 sampled poses
 the table and riser (in the URDF), and the height map pooled into 1 cm columns. The object to
 move is its own box the gripper may touch; after the grasp it rides on the gripper.
 
-| Run in ROS (2026-12-07, M2, Docker, CPU) | |
+| Run (2026-12-08, M2: chooser native, ROS in Docker) | |
 | --- | --- |
 | put the toy lion on the orange saucer | placed upright on the saucer |
-| survey (3 views x 3 pictures) | 29-45 s |
-| reading and finding the objects | about 3 min on the container's CPU |
+| survey (3 views x 3 pictures) | 25 s |
+| reading and finding the objects | 17 s (in Docker, on its CPU: 56-61 s) |
+| the motion, approach to retreat | 10 s |
+
+The cameras render in software in the container, so they render once a second. YOLOE's
+answers are remembered per view and prompt, so finding, measuring and marking an object run
+it once per view.
 
 ## Logs
 

@@ -1,0 +1,3 @@
+mujoco==3.12.0  # the C library mujoco_ros2_control is built against (ros-jazzy-mujoco-vendor)
+numpy>=1.26,<2  # ROS Jazzy's compiled Python packages use the numpy 1 ABI
+opencv-python-headless>=4.9,<5  # stereo.base_turn's module; stereo matching runs in the chooser

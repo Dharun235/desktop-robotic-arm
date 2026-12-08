@@ -22,8 +22,8 @@ For people and coding agents alike. What the project does: [README.md](README.md
 
 | Path | Contents |
 | --- | --- |
-| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` chooses (no ROS), `arm_node.py` is the ROS node that moves with MoveIt |
-| `ros/` | the Docker image (ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove) and the launch file |
+| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` chooses (no ROS), `chooser.py` serves it from this computer, `arm_node.py` is the ROS node that moves with MoveIt |
+| `ros/` | the Docker image, ROS side only (ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove), and the launch file |
 | `scenes/` | tabletop scenes |
 | `tests/` | `unittest`, one file per module |
 | `docs/` | how it works, demo media |
@@ -53,7 +53,7 @@ For people and coding agents alike. What the project does: [README.md](README.md
 
 ```sh
 make lint
-make test                                   # whole suite, in the image
+make test                                   # whole suite, on this computer
 python -m unittest tests.test_tabletop -v   # one module, on the host
 ```
 

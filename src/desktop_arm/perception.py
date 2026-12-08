@@ -34,6 +34,7 @@ bus read as "eraser"): only shown to the user, never used to decide anything. YO
 prompt-free labels were unusable ("sloth" for the lion, "juggle" for the plumber figure).
 """
 
+import hashlib
 from collections.abc import Callable
 from contextlib import chdir
 from dataclasses import dataclass
@@ -52,6 +53,9 @@ SHORTLIST = 30  # vocabulary names given to the language model: 30 took 0.23 s, 
 NEAR_SIMILARITY = 0.8  # encoder cosine; below it names were unrelated ("mario" -> "mr" 0.75)
 SURE_RANK = 0.5  # language-model confidence that keeps a label the encoder ranked lower
 MAX_TRIES = 6  # prompts tried before giving up and asking the user
+# One command asked YOLOE about the same (view, prompt) up to 3 times: finding, measuring,
+# marking. Remembered raw hits cut 18 runs to 6 (2026-12-07); a survey makes new views.
+CACHE = 64  # (view, prompt) results kept; cleared when full
 # A second object whose best check reaches this fraction of the best object's is a look-alike
 # (ask which). Measured: "brown saucer" on two saucers 0.89 / 0.95 = 0.94; "orange saucer" on
 # an orange figure vs the saucer 0.46 / 0.92 = 0.50.
@@ -201,6 +205,7 @@ class Detector:
         self.device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
         self.prompts: tuple[str, ...] = ()
         self.vocabulary: tuple[list[str], np.ndarray] | None = None  # loaded on first use
+        self.cache: dict[tuple[bytes, tuple[str, ...]], list] = {}
 
     def detect(self, rgb: np.ndarray, names: list[str], hidden: np.ndarray | None = None,
                label: str | None = None, every: bool = False) -> list[Detection2D]:
@@ -213,6 +218,24 @@ class Detector:
         prompts = tuple(dict.fromkeys(names))
         if not prompts:
             return []
+        best: dict[str | int, Detection2D] = {}
+        for index, (prompt, pixels, score) in enumerate(self._hits(rgb, prompts, hidden)):
+            name = label or prompt
+            key = index if every else name
+            if key not in best:
+                best[key] = Detection2D(name, pixels, score, prompt)
+        return list(best.values())
+
+    def _hits(self, rgb: np.ndarray, prompts: tuple[str, ...], hidden: np.ndarray | None
+              ) -> list[tuple[str, np.ndarray, float]]:
+        """Every YOLOE hit (prompt, pixels, score), strongest first; remembered per image,
+        hidden mask and prompts, so asking again about the same view costs nothing."""
+        digest = hashlib.blake2b(rgb.tobytes(), digest_size=16)
+        if hidden is not None:
+            digest.update(np.packbits(hidden).tobytes())
+        key = (digest.digest(), prompts)
+        if key in self.cache:
+            return self.cache[key]
         if prompts != self.prompts:
             with chdir(MODELS):
                 self.model.set_classes(list(prompts), self.model.get_text_pe(list(prompts)))
@@ -223,20 +246,17 @@ class Detector:
         result = self.model.predict(np.ascontiguousarray(image[..., ::-1]), conf=MIN_SCORE,
                                     imgsz=max(image.shape[:2]), retina_masks=True,
                                     verbose=False, device=self.device)[0]
-        if result.masks is None:
-            return []
-        scores = result.boxes.conf.cpu().numpy()
-        classes = result.boxes.cls.cpu().numpy().astype(int)
-        masks = result.masks.data.cpu().numpy() > 0.5
-        best: dict[str | int, Detection2D] = {}
-        for index in np.argsort(-scores):
-            prompt = prompts[classes[index]]
-            name = label or prompt
-            key = index if every else name
-            if key not in best and masks[index].any():
-                best[key] = Detection2D(name, np.argwhere(masks[index]),
-                                         float(scores[index]), prompt)
-        return list(best.values())
+        hits = []
+        if result.masks is not None:
+            scores = result.boxes.conf.cpu().numpy()
+            classes = result.boxes.cls.cpu().numpy().astype(int)
+            masks = result.masks.data.cpu().numpy() > 0.5
+            hits = [(prompts[classes[i]], np.argwhere(masks[i]), float(scores[i]))
+                    for i in np.argsort(-scores) if masks[i].any()]
+        if len(self.cache) >= CACHE:
+            self.cache.clear()
+        self.cache[key] = hits
+        return hits
 
     def shortlist(self, words: str) -> list[tuple[str, float]]:
         """SHORTLIST vocabulary names closest to `words` with their encoder cosine, best first."""

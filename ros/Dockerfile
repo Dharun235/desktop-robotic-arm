@@ -1,5 +1,6 @@
-# Everything runs here: ROS 2 Jazzy, MoveIt 2, MuJoCo under ros2_control, the Foxglove
-# bridge and our perception, for arm64 (Apple Silicon under Colima).
+# The ROS side only: ROS 2 Jazzy, MoveIt 2, MuJoCo under ros2_control, the Foxglove bridge
+# and arm_node, for arm64 (Apple Silicon under Colima). The models run outside, natively
+# (`make chooser`), where they can use the GPU.
 # The official moveit/moveit2:jazzy images are amd64 only (Docker Hub, 2026-12-07), so the
 # ROS parts come from the ROS apt repository.
 #
@@ -22,12 +23,8 @@ ENV RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
     PYOPENGL_PLATFORM=egl \
     PIP_BREAK_SYSTEM_PACKAGES=1
 
-# CPU build of torch: PyPI's aarch64 torch pulls CUDA libraries a Mac cannot use.
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-COPY requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt "numpy<2" \
-    && pip uninstall -y opencv-python 2>/dev/null; pip install --no-cache-dir --force-reinstall \
-       --no-deps "opencv-python-headless>=4.9,<5"
+COPY ros/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 # The repo is mounted at /ws; a .pth survives the ROS entrypoint resetting PYTHONPATH.
 RUN echo /ws/src > /usr/local/lib/python3.12/dist-packages/desktop_arm.pth \
