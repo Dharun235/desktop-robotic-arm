@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-jazzy-mujoco-ros2-control \
         ros-jazzy-ros2-controllers \
         ros-jazzy-foxglove-bridge \
+        ros-jazzy-py-trees-ros \
         ros-jazzy-rmw-cyclonedds-cpp \
         libegl1 libgl1 libgl1-mesa-dri libglib2.0-0 python3-pip \
     && rm -rf /var/lib/apt/lists/*

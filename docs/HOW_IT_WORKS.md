@@ -10,7 +10,7 @@ ros2 launch ros/sim.launch.py  (Docker)
   robot_state_publisher URDF from robot_description.py (generated from the same MJCF)
   foxglove_bridge       everything to Foxglove on ws://localhost:8765
   arm_node.py           steps 1, 6 and 7, MoveIt 2 (MoveItPy) for every motion; asks
-                        the chooser for steps 2-5
+                        the chooser for steps 2-5; ticks the behaviour tree (tasks.py)
 
 "put the lion on the saucer"   or two clicks in Foxglove's 3D panel
  1 survey      arm_node.py    MoveIt moves the wrist camera over the table; stereo.py depth
@@ -24,6 +24,11 @@ ros2 launch ros/sim.launch.py  (Docker)
  7 move        arm_node.py    pick_ik solves each pose, MoveIt checks collisions with the
                               robot, table, riser and height map, OMPL plans, ros2_control runs
 ```
+
+`tasks.py` orders it all as a py_trees behaviour tree, ticked every 0.1 s: start once
+(wait for the sensors and the chooser, survey), then per job choose, solve every pose,
+pick, carry, place, survey again; a failed step stops the job and says why. Each step's
+state is on /tree.
 
 One job is one object and one destination. The plan is made from one survey and run as
 planned: nothing re-aims or retries. `tabletop.py` holds steps 2-5 and needs no ROS;

@@ -1,3 +1,4 @@
 -r requirements.txt
 -e .
 ruff>=0.9,<1
+py_trees==2.6.0  # the behaviour tree (`tasks`); the image gets it from ros-jazzy-py-trees-ros

@@ -14,6 +14,8 @@ Outputs, for watching and debugging (ros/foxglove_layout.json shows them all):
 - /scan (sensor_msgs/PointCloud2, world): the survey's stereo points in colour
 - /objects (visualization_msgs/MarkerArray, world): chosen objects with labels, the goal
   spot, the obstacle columns MoveIt avoids, and the gripper poses it will go through
+- /tree (std_msgs/String): the behaviour tree (`tasks`) with each step's state, on change;
+  /arm/snapshots carries the same for py-trees-tree-watcher
 
 The only sensors are the wrist camera's colour images (/wrist_cam/image_raw) and the joint
 readings (/joint_states). The choosing runs outside Docker, in `chooser` (start it first:
@@ -28,18 +30,18 @@ import logging
 import os
 import queue
 import sys
-import threading
 import time
 
 import mujoco
 import numpy as np
+import py_trees
+import py_trees_ros
 import rclpy
 from geometry_msgs.msg import Point, PointStamped, Pose
 from moveit.core.robot_state import RobotState
 from moveit.planning import MoveItPy
 from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
 from rclpy.duration import Duration
-from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
@@ -48,7 +50,17 @@ from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import ColorRGBA, Float64MultiArray, String
 from visualization_msgs.msg import Marker, MarkerArray
 
-from desktop_arm import grasp, heightmap, localize, paraflex, ros_config, runlog, scene, stereo
+from desktop_arm import (
+    grasp,
+    heightmap,
+    localize,
+    paraflex,
+    ros_config,
+    runlog,
+    scene,
+    stereo,
+    tasks,
+)
 from desktop_arm.chooser import Client
 from desktop_arm.frames import Camera
 from desktop_arm.grounding import Goal
@@ -70,6 +82,9 @@ LIFT = 0.002  # m; boxes start this far above what they stand on, else MoveIt co
 # /status, /scan, /survey/image and /objects change once per job: keep the last message for
 # subscribers that join later (Foxglove opened after the survey, `ros2 topic echo`)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+TICK_MS = 100  # tree tick; steps take seconds and run on their own threads, so 0.1 s is
+# no visible delay
+TREE_SETUP_SECONDS = 15.0
 
 
 class ArmNode(Node):
@@ -77,7 +92,9 @@ class ArmNode(Node):
 
     def __init__(self):
         super().__init__("arm", parameter_overrides=[
-            rclpy.parameter.Parameter("use_sim_time", value=True)])
+            rclpy.parameter.Parameter("use_sim_time", value=True),
+            # py_trees_ros: publish the tree on /arm/snapshots whenever it changes
+            rclpy.parameter.Parameter("default_snapshot_stream", value=True)])
         self.jobs: queue.Queue = queue.Queue()
         self.joints: dict[str, float] = {}
         self.image: Image | None = None
@@ -94,6 +111,7 @@ class ArmNode(Node):
         self.scan = self.create_publisher(PointCloud2, "/scan", LATCHED)
         self.survey_image = self.create_publisher(Image, "/survey/image", LATCHED)
         self.markers = self.create_publisher(MarkerArray, "/objects", LATCHED)
+        self.tree = self.create_publisher(String, "/tree", LATCHED)
 
     def _on_joints(self, msg: JointState) -> None:
         self.joints.update(zip(msg.name, msg.position, strict=True))
@@ -122,7 +140,7 @@ class ArmNode(Node):
 
 
 class Worker:
-    """Runs survey, choosing and motion for one job at a time."""
+    """What the behaviour tree (`tasks.build`) asks of the arm: survey, choose, move."""
 
     def __init__(self, node: ArmNode, robot: MoveItPy):
         self.node, self.robot = node, robot
@@ -135,42 +153,45 @@ class Worker:
         self.hmap: heightmap.HeightMap | None = None  # from the last survey
         self.own = scene.OwnBody()
 
-    def run(self) -> None:
-        """Survey, then serve jobs forever."""
+    pans = len(SURVEY_PANS)
+
+    def wait_for_sensors(self) -> None:
+        """Block until the camera and every arm joint have reported."""
         while self.node.info is None or len(self.node.joints) < len(scene.ARM_JOINTS):
             time.sleep(0.1)
+
+    def wait_for_chooser(self) -> None:
+        """Block until the chooser answers; say how to start it meanwhile."""
         self.chooser.wait(lambda: self.node.say(
             f"waiting for the chooser at {self.chooser.url}: run `make chooser` on this computer"))
-        self._survey()
-        while rclpy.ok():
-            kind, value = self.node.jobs.get()
-            try:
-                if kind == "say":
-                    self.node.say(f"reading: {value}")  # finding takes a while: say it was heard
-                    reply = self.chooser.command(value)
-                    self._publish_image(reply["image"])
-                    self._carry_out(reply["goal"])
-                else:
-                    self._click(value)
-            except ValueError as error:
-                self.node.say(f"cannot: {error}")
-                log.warning("refused: %s", error)
-            except Exception as error:  # a bug must not stop the node: report and go on
-                log.exception("failed")
-                self.node.say(f"error: {error!r}")
 
-    def _click(self, point: Point) -> None:
-        """First click picks the object, the next its destination; then it is carried out."""
-        reply = self.chooser.click((point.x, point.y))
+    def say(self, text: str) -> None:
+        """Publish a status line."""
+        self.node.say(text)
+
+    def next_job(self) -> tuple | None:
+        """The oldest waiting /command or click, if any."""
+        try:
+            return self.node.jobs.get_nowait()
+        except queue.Empty:
+            return None
+
+    def choose(self, kind: str, value) -> Goal | None:
+        """Ask the chooser what a command or click means; None when a click only picked."""
+        if kind == "say":
+            self.node.say(f"reading: {value}")  # finding takes a while: say it was heard
+            reply = self.chooser.command(value)
+        else:
+            reply = self.chooser.click((value.x, value.y))
         self._publish_image(reply["image"])
-        if reply["goal"] is not None:
-            self._carry_out(reply["goal"])
-            return
-        self._show([reply["picked"]], None)
-        self.node.say(f"picked the {', '.join(reply['names'])}: now click a dish or a spot")
+        if reply["goal"] is None:
+            self._show([reply["picked"]], None)
+            self.node.say(f"picked the {', '.join(reply['names'])}: now click a dish or a spot")
+        return reply["goal"]
 
-    def _carry_out(self, goal: Goal) -> None:
-        """Solve every pose of `goal` first (ValueError before moving), then run them."""
+    def prepare(self, goal: Goal) -> tuple[list[np.ndarray], list[np.ndarray], float]:
+        """Solve every pose of `goal` (ValueError before moving): pick and place arm joints
+        and the jaw opening."""
         self.node.say(f"plan: {goal.summary}")
         plan = grasp.plan(goal, self.hmap)
         columns = self._obstacles(goal)
@@ -178,44 +199,38 @@ class Worker:
         pick = self._solve(plan.pick)
         place = self._solve(plan.place, pick[-1], self._tcp(pick[1]))
         self._show([goal.obj], goal, columns, [*pick, *place])
-        self._jaw(plan.opening)
-        self._move(pick[0], "approach")
-        self._move(pick[1], "descend")
-        self._jaw(0.0)
-        self._attach(goal.obj, True)
-        self._move(pick[2], "lift")
-        self._move(place[0], "carry")
-        self._move(place[1], "place")
-        self._jaw(paraflex.MAX_GAP)  # fully open: at the pick width a jaw tipped a figure
-        self._attach(goal.obj, False)
-        self._move(place[2], "retreat")
-        self.node.say(f"done: {goal.summary}")
-        self._survey()  # the table changed
+        return pick, place, plan.opening
 
-    def _survey(self) -> None:
-        """Sweep the wrist camera over the table and take stereo views; publish the scan."""
-        self.node.say("surveying the table")
-        self._jaw(0.0)  # closed: the fins stay compact and out of view
-        pictures = []
-        for pan in SURVEY_PANS:
-            pose = SURVEY.copy()
-            pose[0] = pan
-            self._move(pose, "survey")
-            first = self._picture()
-            turn = stereo.base_turn(first[1], self.pan_xy)
-            others = []
-            for side in (turn, -turn):
-                turned = pose.copy()
-                turned[0] += side
-                self._move(turned, "stereo")
-                others.append(self._picture())
-            pictures.append((first, others))
+    def release(self) -> None:
+        """Open the jaw fully: at the pick width a jaw tipped a figure."""
+        self.jaw(paraflex.MAX_GAP)
+
+    def survey_pan(self, index: int) -> tuple:
+        """Pictures at survey pan `index`: straight, then turned each way for stereo."""
+        pose = SURVEY.copy()
+        pose[0] = SURVEY_PANS[index]
+        self.move(pose, "survey")
+        first = self._picture()
+        turn = stereo.base_turn(first[1], self.pan_xy)
+        others = []
+        for side in (turn, -turn):
+            turned = pose.copy()
+            turned[0] += side
+            self.move(turned, "stereo")
+            others.append(self._picture())
+        return first, others
+
+    def send_survey(self, pictures: list) -> None:
+        """Have the chooser find the objects; publish its scan and picture."""
         reply = self.chooser.survey(self.pan_xy, pictures)
         self.hmap = reply["hmap"]
         self.node.scan.publish(_cloud(reply["xyz"], reply["rgb"], self.node.now()))
         self._publish_image(reply["image"])
         self._show([], None)  # the last job's markers no longer match the table
-        self._move(scene.PARK, "park")
+
+    def park(self) -> None:
+        """Move out of the camera's way and say the arm is ready."""
+        self.move(scene.PARK, "park")
         self.node.say("ready: type in /command or click an object in the 3D view")
 
     def _picture(self) -> tuple[np.ndarray, Camera, np.ndarray]:
@@ -274,7 +289,7 @@ class Worker:
         state.update()
         return state.get_global_link_transform("tcp")
 
-    def _move(self, joints: np.ndarray, stage: str) -> None:
+    def move(self, joints: np.ndarray, stage: str) -> None:
         """Plan to arm `joints` around what MoveIt knows, and run it to the end."""
         self.node.say(f"move: {stage}")
         goal = RobotState(self.model)
@@ -289,7 +304,7 @@ class Worker:
         if status.status != "SUCCEEDED":
             raise ValueError(f"the {stage} move did not run to its end: {status.status}")
 
-    def _jaw(self, gap: float) -> None:
+    def jaw(self, gap: float) -> None:
         """Open the fin tips to `gap` m (0 = closed tight) and wait for the jaw."""
         position = paraflex.JAW_CLOSED if gap <= 0 else paraflex.jaw_position(gap)
         self.node.jaw.publish(Float64MultiArray(data=[position]))
@@ -326,7 +341,7 @@ class Worker:
                 planning.allowed_collision_matrix.set_entry("object", link, True)
         return columns
 
-    def _attach(self, obj: localize.Object3D, holding: bool) -> None:
+    def attach(self, obj: localize.Object3D, holding: bool) -> None:
         """Carry the object's box on the gripper (planning avoids hitting things with it)."""
         attached = AttachedCollisionObject(link_name="gripper", touch_links=list(GRIPPER_LINKS))
         attached.object.id = "object"
@@ -444,21 +459,28 @@ def _cloud(xyz: np.ndarray, rgb: np.ndarray, stamp: Time) -> PointCloud2:
 
 
 def main() -> int:
-    """Start MoveIt and the node; serve jobs until shut down."""
+    """Start MoveIt and the node; tick the behaviour tree until shut down."""
     print(f"log: {runlog.start('arm')}", flush=True)
     rclpy.init()
     node = ArmNode()
     robot = MoveItPy(node_name="moveit", config_dict=ros_config.moveit())
-    executor = SingleThreadedExecutor()
-    executor.add_node(node)
-    threading.Thread(target=executor.spin, daemon=True).start()
+    tree = py_trees_ros.trees.BehaviourTree(tasks.build(Worker(node, robot), tasks.Memory()))
+    tree.setup(node=node, timeout=TREE_SETUP_SECONDS)
+    shown = [""]
+
+    def publish_tree(tree: py_trees_ros.trees.BehaviourTree) -> None:
+        text = py_trees.display.unicode_tree(tree.root, show_status=True)
+        if text != shown[0]:
+            shown[0] = text
+            node.tree.publish(String(data=text))
+
+    tree.tick_tock(period_ms=TICK_MS, post_tick_handler=publish_tree)
     try:
-        Worker(node, robot).run()
+        rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     sys.stdout.flush()
     os._exit(0)  # MoveItPy segfaults in its destructor (exit 139), even after shutdown()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -24,7 +24,8 @@
       "buttonTooltip": "what to move and where",
       "value": "{\n  \"data\": \"put the toy lion on the orange saucer\"\n}"
     },
-    "RawMessages!status": {"topicPath": "/status", "diffEnabled": false, "expansion": "all"}
+    "RawMessages!status": {"topicPath": "/status", "diffEnabled": false, "expansion": "all"},
+    "RawMessages!tree": {"topicPath": "/tree.data", "diffEnabled": false, "expansion": "all"}
   },
   "globalVariables": {},
   "userNodes": {},
@@ -35,10 +36,12 @@
     "first": "3D!scene",
     "second": {
       "direction": "column",
-      "splitPercentage": 40,
+      "splitPercentage": 35,
       "first": {"direction": "row", "first": "Image!survey", "second": "Image!wrist",
                 "splitPercentage": 60},
-      "second": {"direction": "row", "first": "Publish!command", "second": "RawMessages!status",
+      "second": {"direction": "row", "first": "Publish!command",
+                 "second": {"direction": "column", "first": "RawMessages!status",
+                            "second": "RawMessages!tree", "splitPercentage": 30},
                  "splitPercentage": 45}
     }
   }

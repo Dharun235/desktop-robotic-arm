@@ -22,7 +22,7 @@ For people and coding agents alike. What the project does: [README.md](README.md
 
 | Path | Contents |
 | --- | --- |
-| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` chooses (no ROS), `chooser.py` serves it from this computer, `arm_node.py` is the ROS node that moves with MoveIt |
+| `src/desktop_arm/` | the package: one module per pipeline stage; `tabletop.py` chooses (no ROS), `chooser.py` serves it from this computer, `tasks.py` is the behaviour tree, `arm_node.py` the ROS node that ticks it and moves with MoveIt |
 | `ros/` | the Docker image, ROS side only (ROS 2 Jazzy, MoveIt 2, mujoco_ros2_control, Foxglove), and the launch file |
 | `scenes/` | tabletop scenes |
 | `tests/` | `unittest`, one file per module |

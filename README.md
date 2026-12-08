@@ -45,10 +45,11 @@ then on a dish or a bare spot.
 | `/survey/image` | the three survey views, own pixels darkened, chosen masks tinted |
 | `/scan` | the survey's stereo points in colour |
 | `/objects` | chosen objects, goal spot, obstacle columns, planned gripper poses |
+| `/tree` | the behaviour tree, each step running, done or failed |
 | `/wrist_cam/image_raw`, `/joint_states`, `/tf` | camera and joints, from the simulator |
 | `/mujoco_camera_plugin/side/color` | a fixed side view to watch (the arm never uses it) |
 
-`/status`, `/survey/image`, `/scan` and `/objects` keep their last message for late
+`/status`, `/tree`, `/survey/image`, `/scan` and `/objects` keep their last message for late
 subscribers: `ros2 topic echo --qos-durability transient_local /status`.
 
 Every decision is also written to `logs/arm-<time>.log` and `logs/chooser-<time>.log`.
